@@ -1,4 +1,4 @@
-# Thrifty Jenkins (private build)
+# Thrifty Jenkins
 
 Find flips, whisper every seller an offer, manage the replies, relist what you bought.
 
