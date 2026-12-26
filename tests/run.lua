@@ -1,0 +1,1341 @@
+-- Drives the real addon files against a small fake WoW client. Lua 5.1.
+-- ROOT and SNAPSHOT are set by the runner.
+local clock,server,gold=1000,1800000000,5000000
+local events,chat,printed,mailbox,posted,browse,books,bags={}, {}, {}, {}, {}, {}, {}, {}
+local frames={}
+local passed,failed=0,0
+local function check(name,ok,extra)
+    if ok then passed=passed+1 else failed=failed+1;REPORT("FAIL  "..name..(extra~=nil and "  got: "..tostring(extra) or "")) end
+end
+
+-- Fake widgets: known state methods work, unknown methods fail the run.
+local known={}
+for m in ([[SetPoint SetSize SetWidth SetHeight SetJustifyH SetJustifyV SetWordWrap SetAutoFocus EnableMouse EnableMouseWheel
+SetMovable SetClampedToScreen RegisterForDrag SetFrameStrata SetToplevel SetBackdrop SetBackdropColor SetBackdropBorderColor
+SetAllPoints SetColorTexture SetFontObject SetFading SetMaxLines SetHyperlinksEnabled SetMaxLetters LockHighlight UnlockHighlight
+SetNormalFontObject SetHighlightFontObject SetDisabledFontObject SetMultiLine SetMaxBytes SetFrameLevel SetFocus StartMoving StopMovingOrSizing SetTexture SetTexCoord SetOwner SetHyperlink SetPushedTextOffset SetMotionScriptsWhileDisabled SetHitRectInsets
+SetTextInsets SetDesaturated SetShadowColor]]):gmatch("%S+") do known[m]=function() end end
+local meta={}
+local function widget(kind,parent)
+    local w={kind=kind,parent=parent,shown=true,script={},text="",enabled=true}
+    w.lines={}
+    frames[#frames+1]=w
+    return setmetatable(w,meta)
+end
+-- Geometry and colors are kept so the page can be drawn. Text size is approximate.
+local function strip(t) return (tostring(t):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("|H.-|h(.-)|h","%1")) end
+known.SetPoint=function(s,...) s.point={...} end
+known.ClearAllPoints=function(s) s.point=nil end
+known.SetAllPoints=function(s) s.all=true end
+known.SetSize=function(s,w,h) s.w,s.h=w,h end
+known.SetWidth=function(s,w) s.w=w end
+known.SetHeight=function(s,h) s.h=h end
+known.SetJustifyH=function(s,j) s.justify=j end
+known.SetWordWrap=function(s,v) s.wrap=v end
+known.SetBackdropColor=function(s,r,g,b,a) s.fill={r,g,b,a or 1} end
+known.SetColorTexture=known.SetBackdropColor
+known.SetBackdropBorderColor=function(s,r,g,b,a) s.edge={r,g,b,a or 1} end
+known.SetTextColor=function(s,r,g,b) s.color={r,g,b} end
+known.SetVertexColor=known.SetTextColor
+known.SetTexture=function(s,t) s.texture=t end
+known.SetFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","font object");s.font=f.name end
+known.SetNormalFontObject=known.SetFontObject
+known.SetDisabledFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","font object");s.offFont=f.name end
+known.CopyFontObject=function(s,f) assert(type(f)=="table","base font");s.base=f.name end
+known.SetCheckedTexture=function(s,t) s.checkMark=widget("Texture",s);s.checkMark.texture=t;s.checkMark.layer="CHECKED" end
+known.GetCheckedTexture=function(s) return s.checkMark end
+known.IsEnabled=function(s) return s.enabled end
+known.SetScrollChild=function(s,c) s.child=c end
+known.SetVerticalScroll=function(s,v) assert(v>=0 and v<1e6,"scroll "..tostring(v));s.scrolled=v end
+known.GetFrameLevel=function() return 1 end
+known.GetUnboundedStringWidth=function(s) return #strip(s.text)*6.6 end
+known.GetStringHeight=function(s) return math.max(1,math.ceil(#strip(s.text)*6.9/(s.w or 1000)))*13 end
+known.CreateLine=function(s,_,layer) local f=widget("Line",s);f.layer=layer;return f end
+known.SetStartPoint=function(s,_,_,x,y) s.from={x,y} end
+known.SetEndPoint=function(s,_,_,x,y) s.to={x,y} end
+known.SetThickness=function() end
+known.HasScript=function() return true end
+known.HookScript=function(s,k,f) local old=s.script[k];s.script[k]=old and function(...) old(...);f(...) end or f end
+known.SetScale=function(s,v) assert(v>0);s.scale=v end
+known.GetScale=function(s) return s.scale or 1 end
+known.GetEffectiveScale=function(s) return (s.scale or 1)*(s.parent and s.parent:GetEffectiveScale() or 1) end
+-- Only for frames placed on UIParent, by the center or from its bottom left corner.
+known.GetLeft=function(s) local p=s.point;return p[1]=="CENTER" and UIParent.w/2/s:GetScale()-s.w/2 or p[4] end
+known.GetTop=function(s) local p=s.point;return p[1]=="CENTER" and UIParent.h/2/s:GetScale()+s.h/2 or p[5] end
+known.GetRect=function(s) return unpack(s.rect or {}) end
+known.RegisterEvent=function(s,e) events[e]=events[e] or {};table.insert(events[e],s) end
+known.UnregisterEvent=function(s,e) for i,f in ipairs(events[e] or {}) do if f==s then table.remove(events[e],i);break end end end
+function GetFramesRegisteredForEvent(e) return unpack(events[e] or {}) end
+known.SetScript=function(s,k,f) s.script[k]=f end
+known.GetScript=function(s,k) return s.script[k] end
+known.SetAlpha=function(s,v) s.alpha=v end
+known.CreateFontString=function(s,_,_,font) assert(_G[font] and _G[font].name==font,"no font "..tostring(font));local f=widget("FontString",s);f.font=font;return f end
+known.CreateTexture=function(s,_,layer) local f=widget("Texture",s);f.layer=layer;return f end
+known.SetText=function(s,t) assert(s.kind~="Button" or s.font,"button text before its font");assert(type(t)=="string" or type(t)=="number" or t==nil,"SetText "..type(t));s.text=t and tostring(t) or "" end
+known.GetText=function(s) return s.text end
+-- The label of a button, only as far as moving it goes.
+known.GetFontString=function(s) return {ClearAllPoints=function() end,SetPoint=function(_,side,x) s.inset=x end,SetJustifyH=function(_,j) s.justify=j end} end
+known.Show=function(s) if not s.shown then s.shown=true;if s.script.OnShow then s.script.OnShow(s) end end end
+known.Hide=function(s) if s.shown then s.shown=false;if s.script.OnHide then s.script.OnHide(s) end end end
+known.SetShown=function(s,v) if v then s:Show() else s:Hide() end end
+known.IsShown=function(s) return s.shown end
+known.IsVisible=function(s) while s do if not s.shown then return false end;s=s.parent end;return true end
+known.SetEnabled=function(s,v) assert(type(v)=="boolean","SetEnabled "..type(v))
+    if s.enabled==v then return end
+    s.enabled=v;local f=s.script[v and "OnEnable" or "OnDisable"];if f then f(s) end end
+known.SetFocus=function(s) for _,f in ipairs(frames) do if f~=s and f.focus then f:ClearFocus() end end;s.focus=true;s.selected=true end
+known.HighlightText=function(s,a,b) s.selected=not (a==0 and b==0) end
+known.SetCursorPosition=function(s,n) s.cursor=n end
+known.SetMaxLetters=function(s,n) s.max=n end
+known.GetMaxLetters=function(s) return s.max end
+known.GetNumLetters=function(s) return #s.text end
+known.Insert=function(s,t) if s.selected then s.text,s.cursor,s.selected="",0,false end
+    local c=s.cursor or #s.text;s.text=s.text:sub(1,c)..t..s.text:sub(c+1);s.cursor=c+#t end
+known.HasFocus=function(s) return s.focus end
+known.ClearFocus=function(s) if s.focus then s.focus=nil;if s.script.OnEditFocusLost then s.script.OnEditFocusLost(s) end end end
+known.SetChecked=function(s,v) s.checked=v end
+known.GetChecked=function(s) return s.checked end
+known.Clear=function(s) s.lines={} end
+known.AddMessage=function(s,t) table.insert(s.lines,t) end
+known.AddLine=function(s,t) assert(type(t)=="string");table.insert(s.lines,t) end
+meta.__index=function(w,k) if known[k] then return known[k] end if type(k)=="string" and k:match("^%u") then error("Unknown widget method "..k,2) end end
+UIParent=widget("Frame");GameTooltip=widget("Tooltip")
+UIParent.w,UIParent.h=1000,700
+known.GetWidth=function(s) return s.w end
+known.GetHeight=function(s) return s.h end
+local cursorX,cursorY=300,500
+function GetCursorPosition() return cursorX,cursorY end
+function CreateFrame(kind,_,parent) return widget(kind,parent) end
+UISpecialFrames,SlashCmdList={}, {}
+function CreateFont(name) local f=widget("Font");f.name=name;_G[name]=f;return f end
+for _,name in ipairs({"GameFontHighlight","GameFontHighlightSmall","GameFontHighlightLarge"}) do CreateFont(name) end
+RAID_CLASS_COLORS={PRIEST={r=1,g=1,b=1},SHAMAN={r=0,g=.44,b=.87}}
+local class="SHAMAN"
+function UnitClass() return "x",class end
+function print(t) printed[#printed+1]=t end
+date,time=os.date,os.time
+AUCTION_EXPIRED_MAIL_SUBJECT="Auction expired: %s"
+AUCTION_REMOVED_MAIL_SUBJECT="Auction cancelled: %s"
+
+local function fire(e,...) for _,f in ipairs(events[e] or {}) do f.script.OnEvent(f,e,...) end end
+local function step(seconds)
+    for _=1,math.floor(seconds*10+.5) do
+        clock=clock+.1;server=server+.1
+        for i=1,#frames do local f=frames[i];if f.script.OnUpdate and f.shown then f.script.OnUpdate(f,.11) end end
+    end
+end
+local function click(label)
+    for _,f in ipairs(frames) do
+        if f.kind=="Button" and f:IsVisible() and f.enabled and type(f.text)=="string" and f.text:find(label,1,true) then f.script.OnClick(f);step(.2);return true end
+        if f.kind=="FontString" and f.parent.kind=="Button" and f:IsVisible() and f.text:find(label,1,true) then f.parent.script.OnClick(f.parent);step(.2);return true end
+    end
+    return false
+end
+local function visible(label)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and type(f.text)=="string" and f.text:find(label,1,true) then return f end
+        for _,l in ipairs(f:IsVisible() and f.lines or {}) do if l:find(label,1,true) then return f end end
+    end
+end
+
+-- Game API ------------------------------------------------------------------
+function GetTime() return clock end
+function GetServerTime() return math.floor(server) end
+function GetMoney() return gold end
+function GetRealmName() return "Test Realm" end
+function GetNormalizedRealmName() return "TestRealm" end
+function GetCurrentRegion() return 1 end
+function UnitFactionGroup() return "Alliance" end
+function UnitGUID() return "Player-1" end
+local partner="Annie"
+function UnitName() return partner end
+local names={[100]="Libram of Focus",[101]="Swift Boots of the Bear",[102]="Quiet Axe"}
+local function itemLink(id) return "|cff0070dd|Hitem:"..id.."::::::::60|h["..names[id].."]|h|r" end
+C_Item={GetItemInfo=function(id) if names[id] then return names[id],itemLink(id),3 end end,RequestLoadItemDataByID=function() end}
+-- id = slot, class, subclass
+local instant={[100]={"",9,8},[101]={"INVTYPE_FEET",4,2},[201]={"INVTYPE_SHIELD",4,6},[202]={"INVTYPE_FINGER",4,0},[203]={"INVTYPE_TRINKET",4,0},
+    [204]={"INVTYPE_2HWEAPON",2,1},[205]={"",7,5},[206]={"",0,1},[207]={"",9,4},[208]={"",9,3},[209]={"",9,6},[210]={"",15,5},[211]={"INVTYPE_BAG",1,0},[212]={"",9,0},[213]={"",7,1}}
+C_Item.GetItemInfoInstant=function(id) local v=instant[id];if v then return id,"","",v[1],1,v[2],v[3] end end
+ITEM_QUALITY_COLORS={[1]={hex="|cffffffff"},[3]={hex="|cff0070dd"}}
+ERR_CHAT_PLAYER_NOT_FOUND_S="No player named '%s' is currently playing."
+CHAT_IGNORED="%s is ignoring you."
+ERR_TRADE_COMPLETE="Trade complete."
+Enum={AuctionHouseSortOrder={Price=0,Buyout=4},ItemCommodityStatus={Unknown=0,Item=1,Commodity=2}}
+local offline={}
+local drawPage -- set once the first chats exist
+local queue={}
+C_ChatInfo={InChatMessagingLockdown=function() return false end,SendChatMessage=function(text,kind,_,to)
+    assert(kind=="WHISPER" and #text<=255)
+    if offline[to] then queue[#queue+1]=function() fire("CHAT_MSG_SYSTEM","No player named '"..to.."' is currently playing.") end return end
+    chat[#chat+1]={to=to,text=text,at=clock}
+    queue[#queue+1]=function() fire("CHAT_MSG_WHISPER_INFORM",text,to.."-TestRealm") end
+end}
+local function deliver() local q=queue;queue={};for _,f in ipairs(q) do f() end;step(.2) end
+local who={sent={},results={}}
+C_FriendList={SetWhoToUi=function(v) who.ui=v end,SendWho=function(q) who.sent[#who.sent+1]=q end,
+    GetNumWhoResults=function() return #who.results,#who.results end,GetWhoInfo=function(i) return who.results[i] end}
+local invited
+C_PartyInfo={InviteUnit=function(n) invited=n end}
+function hooksecurefunc(a,b,c)
+    local t,k,f=_G,a,b
+    if c then t,k,f=a,b,c end
+    local old=t[k]
+    t[k]=function(...) local r={old(...)};f(...);return unpack(r) end
+end
+local pages,copper=1,false
+local silent=false
+C_AuctionHouse={
+    IsThrottledMessageSystemReady=function() return true end,
+    SendBrowseQuery=function(q) browse.last=q.searchString;if not silent then queue[#queue+1]=function() fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end end end,
+    GetBrowseResults=function() return browse.results or {} end,
+    HasFullBrowseResults=function() return true end,
+    GetItemKeyInfo=function() return {isCommodity=browse.commodity or false} end,
+    SendSearchQuery=function(k) queue[#queue+1]=function() fire("ITEM_SEARCH_RESULTS_UPDATED",k) end end,
+    GetNumItemSearchResults=function(k) return #(books[k.itemID] or {}) end,
+    GetItemSearchResultInfo=function(k,i) return books[k.itemID][i] end,
+    HasFullItemSearchResults=function() return true end,
+    SupportsCopperValues=function() return copper end,
+    IsSellItemValid=function() return true end,
+    GetItemCommodityStatus=function() return 1 end,
+    GetItemKeyFromItem=function(w) return {itemID=bags[w.slot].itemID,itemLevel=0,itemSuffix=0} end,
+    GetAvailablePostCount=function(w) return bags[w.slot].stackCount end,
+    CalculateItemDeposit=function() return 500 end,
+    PostItem=function(w,d,q,bid,buyout) posted[#posted+1]={slot=w.slot,duration=d,qty=q,bid=bid,price=buyout};return posted.confirm or false end,
+    ConfirmPostItem=function(w,d,q,bid,buyout) posted[#posted+1]={slot=w.slot,qty=q,price=buyout,confirmed=true} end,
+    PlaceBid=function() end,
+    GetAuctionInfoByID=function(a) return {itemKey={itemID=102},buyoutAmount=777700} end,
+}
+ItemLocation={CreateFromBagAndSlot=function(_,b,s) return {bag=b,slot=s} end}
+C_Container={GetContainerNumSlots=function(b) return b==0 and #bags or 0 end,GetContainerItemInfo=function(_,s) return bags[s] end}
+function GetInboxNumItems() return #mailbox end
+function GetInboxHeaderInfo(i) local m=mailbox[i];return nil,nil,m.sender,m.subject or "x",m.money or 0,m.cod or 0,m.expires and (m.expires-server)/86400 or 30 end
+function GetInboxInvoiceInfo(i) local m=mailbox[i];if m.sold then return m.kind or "seller",m.sold,"Buyer",m.bid,m.bid,m.deposit,m.fee,0,0,0,m.count or 1 end end
+function GetInboxItem(i,s) local m=mailbox[i];if s==1 then return m.name,m.id,nil,m.count or 1 end end
+function GetInboxItemLink(i,s) if s==1 and mailbox[i].id then return itemLink(mailbox[i].id) end end
+function TakeInboxItem() end
+local tradeBox={}
+function GetTradePlayerItemLink() end
+function GetTradeTargetItemLink(s) return s==1 and tradeBox.id and itemLink(tradeBox.id) or nil end
+function GetTradeTargetItemInfo(s) if s==1 then return tradeBox.name,1,1 end end
+function GetPlayerTradeMoney() return tradeBox.gold end
+
+-- Load ----------------------------------------------------------------------
+local S={}
+local function load(file) local f=assert(loadstring(READ(ROOT.."/"..file),file));f("ThriftyJenkins",S) end
+local toc={}
+for line in READ(ROOT.."/ThriftyJenkins.toc"):gmatch("[^\r\n]+") do if line:match("%.lua$") then toc[#toc+1]=(line:gsub("\\","/")) end end
+for _,f in ipairs(toc) do
+    load(f)
+    if f:match("^Core") then
+        S.data["us-2-110"]={stamp=server-3600,raw=table.concat({"",
+            -- id|name|quality|ask|ask2|listed|sold24|avg24|typical|week|days|low|high
+            "100|Libram of Focus|3|1000000|1100000|14|38|1150000|1120000|1100000|7|1000000|1200000|980000|910000|1080000|168|1100000|"..(server-3600-34*3600),
+            "101|Swift Boots|2|500000|600000|5|10|600000|600000|600000|7|500000|600000",
+            "102|Quiet Axe|2|900000|950000|5|0|0|950000|900000|7|900000|950000",
+            "103|Spiky Thing|2|900000|2000000|5|10|2000000|2000000|400000|7|300000|2000000",
+            "104|Glut Hat|2|900000|950000|900|10|1000000|950000|950000|7|900000|950000",
+            "105|Pricey Orb|4|90000000|95000000|3|5|96000000|95000000|95000000|7|90000000|95000000","",},"\n"),
+            chart=table.concat({"",
+            "1001|5x168|0x168",
+            "100|x24,1000000x40,1100000,1200000x9,x2,1150000,x,980000x50,1000000x40|x100,0x20,3,0x10,5,2x2,0x34|x100,14x40,28,14x27|x120,3000000,x10,6000000,2200000,2400000,x34",
+            "101|500000x168|x168","",},"\n")}
+        S.data["us-2-111"]={stamp=server-3600,raw=S.data["us-2-110"].raw}
+        S.data["us-2-113"]={stamp=server-3600,raw=S.data["us-2-110"].raw}
+    end
+end
+fire("ADDON_LOADED","ThriftyJenkins");fire("PLAYER_LOGIN");step(.3)
+
+-- Money ---------------------------------------------------------------------
+check("money g s",S.money(825000)=="82g 50s",S.money(825000))
+check("money negative",S.money(-150)=="-1s 50c",S.money(-150))
+for t,v in pairs({["82g 50s"]=825000,["82.5"]=825000,["82"]=820000,["50s"]=5000,["1g20c"]=10020,["1,000"]=10000000}) do check("parse "..t,S.parseMoney(t)==v,S.parseMoney(t)) end
+for _,t in ipairs({"","abc","g","5x","-5"}) do check("reject "..t,S.parseMoney(t)==nil,S.parseMoney(t)) end
+for _,v in ipairs({9999,123456,825000,43210000}) do check("round trip",math.abs(S.parseMoney(S.money(S.nice(v)))-S.nice(v))<1) end
+check("same player",S.playerKey("Annie")==S.playerKey("Annie-Test Realm"))
+
+-- Market --------------------------------------------------------------------
+check("market picked",S.market=="us-2-110",S.market)
+check("asks for realm type",S.marketGuess==true)
+local c=S.candidates()
+local ids={};for _,x in ipairs(c) do ids[x.id]=x end
+check("good item listed",ids[100]~=nil);check("no sales skipped",ids[102]==nil);check("spike skipped",ids[103]==nil)
+check("oversupply skipped",ids[104]==nil);check("over budget skipped",ids[105]==nil)
+local q=ids[100]
+check("resale capped by next ask",q.resale==1100000,q.resale)
+check("offer within limit",q.offer<=q.max and q.offer<q.ask,q.offer)
+check("profit after cut",q.profit==math.floor(1100000*.95)-q.offer,q.profit)
+check("ROI target met",q.roi>=S.set.minROI,q.roi)
+
+-- Settings only ever move the list the way they say -----------------------------
+do
+    local set,keep,money=S.set,{},gold
+    for k,v in pairs(set) do keep[k]=v end
+    local function reset() for k,v in pairs(keep) do set[k]=v end;gold=money end
+    local function item(ask,resale) return {id=100,name="Thing",quality=3,ask=ask,listed=5,sold=10,average=resale,typical=resale,days=0} end
+    -- Resells for 8g, asked 8g: a low return used to raise the offer until the profit was too small.
+    for _,roi in ipairs({1,5,15}) do
+        set.minROI=roi;local r=S.evaluate(item(80000,80000))
+        check("low return keeps the deal "..roi,r and r.profit>=set.minProfit and r.roi>=roi,r and r.profit)
+    end
+    set.minROI=60;local r,_,why=S.evaluate(item(80000,80000));check("high return hides it",not r and why=="minimums",why)
+    reset();set.minProfit=30000
+    check("limit respects minimum profit",S.maxBuy(80000)==46000,S.maxBuy(80000))
+    reset();gold=65000;r=S.evaluate(item(80000,100000));check("offer is lowered to the budget",r and r.offer==65000,r and r.offer)
+    gold=40000;r,_,why=S.evaluate(item(80000,100000));check("far over budget is hidden",not r and why=="budget",why)
+    reset();set.openPct,set.lowPct=60,60;r=S.evaluate(item(12345,90000))
+    check("rounding stays above the lowest offer",r and r.offer>=12345*.6-1 and r.offer<=12345*.6,r and r.offer)
+    -- Every looser value must keep every deal the stricter one had.
+    local items={}
+    for _,ask in ipairs({900,4321,12345,40000,80000,99999,250000,1234567}) do for pct=50,200,5 do items[#items+1]=item(ask,math.floor(ask*pct/100)) end end
+    local function sweep(key,values)
+        reset();local before,lost,sizes={},0,{}
+        for _,v in ipairs(values) do
+            if key=="gold" then gold=v else set[key]=v end
+            local now,n={},0
+            for i,x in ipairs(items) do
+                local d=S.evaluate(x);now[i]=d~=nil;if d then n=n+1 end
+                if before[i] and not d then lost=lost+1 end
+                if d and (d.profit<set.minProfit or d.roi<set.minROI or d.offer>d.max or d.offer>d.ask*set.openPct/100) then lost=lost+1000 end
+            end
+            before=now;sizes[#sizes+1]=n
+        end
+        check("looser "..key.." never hides a deal",lost==0,lost)
+        return sizes[1],sizes[#sizes]
+    end
+    for key,values in pairs({minProfit={100000,30000,10000,2000,1,0},minROI={200,100,50,30,15,5,1},lowPct={85,75,60,40,10},gold={1000,20000,60000,200000,5000000}}) do
+        local a,b=sweep(key,values);check("and "..key.." does change the list",b>a,a.." "..b)
+    end
+    local a,b=sweep("openPct",{60,75,85,99});check("first offer does not change the list",a==b,a.." "..b)
+    reset();S.rerank()
+    check("hidden items are explained",S.hiddenText():find("^1 deal shown%. Hidden: ")~=nil and S.hiddenText():find("1 over budget",1,true)~=nil,S.hiddenText())
+    S.db.hidden[100]=S.now();S.rerank();check("hidden by hand is counted",S.hiddenText():find("^0 deals.*1 by you")~=nil,S.hiddenText())
+    S.db.hidden={};S.db.skipKinds.formulas=true;S.rerank();check("hidden by type is counted",S.hiddenText():find("by item type",1,true)~=nil,S.hiddenText())
+    S.db.skipKinds.formulas=nil;S.rerank()
+end
+
+-- Falling prices ------------------------------------------------------------
+do
+    local d,item=S.data[S.market],S.items[100]
+    local keep=d.chart
+    local function with(asks) d.chart="\n100|"..asks.."|x168\n1001|5x168|0x168\n";return S.evaluate(item) end
+    local flat=with("1000000x168")
+    local mild,steep=with("1000000x120,900000x48"),with("1000000x120,600000x48")
+    check("steady price keeps its score",S.trend(1001)==1 and not flat.falling and flat.score>0)
+    check("falling price ranks lower",mild.falling and steep.falling and mild.score<flat.score and steep.score<mild.score,mild.score/flat.score)
+    check("only the order changes",steep.offer==flat.offer and steep.profit==flat.profit)
+    check("rising price gets no bonus",with("1000000x120,1500000x48").score==flat.score)
+    check("one silly listing is no trend",with("1000000x80,90000000x20,1000000x68").score==flat.score)
+    check("short dip is no trend",with("1000000x150,500000x18").score==flat.score)
+    check("too little history is neutral",with("x120,900000x48").score==flat.score and with("1000000x120,x40,500000x8").score==flat.score)
+    d.chart=nil;check("old price files have no trend",S.trend(100)==nil and S.evaluate(item).score==flat.score)
+    -- The same item in a list: the drop alone must swap the order.
+    local copy={};for k,v in pairs(item) do copy[k]=v end;copy.id=99;S.items[99]=copy
+    S.watchCatalog[99]=S.watchCatalog[100]
+    local class=instant[99];instant[99]=instant[100]
+    local function first(chart) d.chart=chart;S.rerank();local l=S.candidates();return #l==2 and l[1].id end
+    local a=first("\n99|1000000x168|x168\n100|1000000x168|x168\n")
+    local b=first("\n99|1000000x120,800000x48|x168\n100|1000000x168|x168\n")
+    check("falling deal drops down the list",a==99 and b==100,tostring(a).." "..tostring(b))
+    S.items[99],instant[99],S.watchCatalog[99]=nil,class,nil
+    d.chart=keep;S.rerank()
+end
+
+-- Replies -------------------------------------------------------------------
+local offer=850000
+for text,want in pairs({
+    ["yes"]="yes",["Sure, cod me"]="yes",["ok"]="yes",["k"]="yes",["sold!"]="yes",["85g works"]="yes",["no problem, sending now"]="yes",["why not"]="yes",
+    ["no"]="no",["nah too low"]="no",["sorry already sold"]="no",["sold it for 90g sorry"]="no",["no, 85g is too low"]="no",
+    ["95g"]="price",["make it 95"]="price",["how about 92g 50s?"]="price",["no but I'd do 95g"]="price",["0.1k"]="price",
+    ["what item?"]="question",["who is this?"]="question",["stop whispering me"]="stop",["dont whisper me"]="stop",
+    [itemLink(100).." for 95g"]="price",[itemLink(100).." sure"]="yes",
+}) do local got=S.readReply(text,offer);check("reply: "..text,got==want,got) end
+check("reads 92g 50s",S.readPrice("how about 92g 50s?",offer)==925000,S.readPrice("how about 92g 50s?",offer))
+check("reads 1.2k",S.readPrice("1.2k",9000000)==12000000,S.readPrice("1.2k",9000000))
+check("ignores item link digits",S.readPrice(itemLink(100).." ok",offer)==nil)
+check("ignores small talk numbers",S.readPrice("back in 5",offer)==nil)
+
+-- Closed auction house --------------------------------------------------------
+SlashCmdList.THRIFTYJENKINS();step(.3)
+check("window opens",visible("Libram of Focus")~=nil)
+check("deal row click",click("Libram of Focus"))
+check("explains AH needed",visible("Open the auction house to find sellers")~=nil)
+
+-- Find sellers ----------------------------------------------------------------
+local function listing(id,item,price,owner,own,qty) return {auctionID=id,itemKey={itemID=item},buyoutAmount=price,quantity=qty or 1,owners=owner and {owner} or {},containsOwnerItem=own or false,containsAccountItem=false} end
+books[100]={listing(1,100,1000000,"Annie"),listing(2,100,1100000,"Bob"),listing(3,100,1050000,"Annie"),listing(4,100,1200000,"Me",true),
+    listing(5,100,1300000,nil),listing(6,100,700000,"Cheap"),listing(7,100,1150000,"Gone"),listing(8,100,1160000,"Zed")}
+books[100][6].buyoutAmount=1000000
+browse.results={{itemKey={itemID=100,itemLevel=0,itemSuffix=0}},{itemKey={itemID=999,itemLevel=0,itemSuffix=0}}}
+fire("AUCTION_HOUSE_SHOW");step(.3)
+click("Libram of Focus");deliver();deliver()
+check("waits for a missing name",S.offer.busy and not S.offer.found)
+for _=1,40 do step(.2);deliver() end
+local o=S.offer
+check("sellers found",o.found and #o.rows==5,o.status or #o.rows)
+check("own listing left out",(function() for _,r in ipairs(o.rows) do if r.seller=="Me" then return false end end return true end)())
+check("lowest ask per seller",(function() for _,r in ipairs(o.rows) do if r.seller=="Annie" then return r.price==1000000 and r.qty==2 end end end)())
+check("hidden seller counted",o.hidden==1,o.hidden)
+check("button counts",visible("Whisper all (5)")~=nil)
+local box;for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then box=f end end
+local first=o.amount
+box.focus=true;box.text="70g";click("Whisper all")
+check("typed offer applies before sending",o.amount==700000 and not S.sending and #chat==0,o.amount)
+box.focus=true;box.text="junk";click("Whisper all")
+check("bad price sends nothing",o.amount==700000 and not S.sending)
+S.setOffer(first)
+S.toggleSeller(o.rows[#o.rows]);step(.2)
+check("seller can be skipped",o.count==4,o.count)
+check("nothing sent yet",#chat==0)
+
+-- Whisper all -----------------------------------------------------------------
+offline.Gone=true
+check("whisper all",click("Whisper all"))
+for _=1,60 do step(.2);deliver() end
+check("one whisper each",#chat==3,#chat)
+check("spaced out",chat[2].at-chat[1].at>=1.9 and chat[3].at-chat[2].at>=1.9)
+check("message has link and price",chat[1].text:find("|Hitem:100",1,true) and chat[1].text:find(S.money(o.amount),1,true),chat[1].text)
+check("offline marked",S.thread("Gone").state=="offline",S.thread("Gone").state)
+check("offline has no cooldown",S.db.contacts[S.playerKey("Gone")]==nil)
+check("sent marked",S.thread("Annie").state=="sent",S.thread("Annie").state)
+local before=#chat
+S.findSellers(S.items[100],o.amount);step(.2);deliver();deliver()
+for _=1,40 do step(.2);deliver() end
+check("cooldown blocks repeats",S.offer.count==2,S.offer.count) -- Gone and the skipped seller
+S.offer.rows[1].off=nil
+
+-- Conversations ---------------------------------------------------------------
+fire("CHAT_MSG_WHISPER","hi there","Stranger-TestRealm")
+check("strangers ignored",S.thread("Stranger")==nil)
+fire("CHAT_MSG_WHISPER","yes","Annie-TestRealm");step(.2)
+local function unreadBadge() for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="Chats" and f.badge and f:IsVisible() then return f.badge:IsShown() and f.badge.n.text or nil end end end
+check("unread badge",unreadBadge()=="1",unreadBadge())
+click("Chats");step(.3)
+check("accept suggested",visible("Accept at")~=nil)
+local n=#chat
+check("accept clicked",click("Accept at"));deliver()
+check("accept whispers",#chat==n+1 and chat[#chat].to=="Annie" and chat[#chat].text:find("COD",1,true)~=nil)
+check("agreed",S.thread("Annie").state=="agreed");check("committed count",S.committed(100)==1)
+local bob=S.thread("Bob")
+fire("CHAT_MSG_WHISPER","95g","Bob");S.showThread(bob);step(.2)
+check("counter over limit",(S.suggest(bob) or ""):find("Counter",1,true)~=nil or 950000<=bob.max,S.suggest(bob))
+fire("CHAT_MSG_WHISPER","150g","Bob");step(.2)
+local label,fn=S.suggest(bob)
+check("never accepts above limit",label:find("Counter",1,true)~=nil,label)
+fn();deliver()
+check("counter stays in limit",bob.offer<=bob.max and bob.state=="sent",bob.offer)
+fire("CHAT_MSG_WHISPER","150g","Bob");step(.2)
+check("then declines",S.suggest(bob)=="No thanks",S.suggest(bob))
+fire("CHAT_MSG_WHISPER","thanks","Bob")
+check("small talk keeps price",bob.counter==1500000,bob.counter)
+fire("CHAT_MSG_WHISPER","stop whispering me","Cheap-TestRealm");step(.2)
+check("opt out honored",S.sellerBlock({seller="Cheap",price=9e9},1)=="Do not contact")
+
+-- Messenger -------------------------------------------------------------------
+local function edits() local l={};for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then l[#l+1]=f end end return l end
+click("Chats");S.showThread(bob);step(.2)
+local searchBox,replyBox=edits()[1],edits()[2]
+do
+    local item=S.items[bob.id];local avg,hours=item.avg7,item.hours
+    item.avg7,item.hours=950000,168;S.refresh();step(.2)
+    -- The number under a title of the deal card.
+    local function shows(title) for _,f in ipairs(frames) do if f.title and f.value and f.title.text==title and f:IsVisible() then return f.value.text end end end
+    check("card shows the seller's listing",shows("Their listing")==S.money(bob.ask),shows("Their listing"))
+    check("card shows 7D average",shows("7D avg")=="95g",shows("7D avg"))
+    item.hours=50;S.refresh();step(.2);check("partial average is gray",shows("7D avg")==S.ink("muted","95g"),shows("7D avg"))
+    S.items[bob.id]=nil;S.refresh();step(.2);check("unknown average is a dash",shows("7D avg")==S.ink("muted","--"),shows("7D avg"))
+    S.items[bob.id],item.avg7,item.hours=item,avg,hours;S.refresh();step(.2)
+end
+check("bubble shown",(function() for _,f in ipairs(frames) do if f.t and f:IsVisible() and f.t.text=="150g" then return f end end end)()~=nil)
+replyBox:SetText("half a thought");replyBox.script.OnTextChanged(replyBox,true)
+S.showThread(S.thread("Annie"));step(.2);check("draft stays with its chat",replyBox.text=="",replyBox.text)
+S.showThread(bob);step(.2);check("draft restored",replyBox.text=="half a thought",replyBox.text)
+local sent=#chat
+replyBox:SetText("Still\nthere?");replyBox.script.OnEnterPressed(replyBox);step(.2)
+check("enter sends one line",#chat==sent+1 and chat[#chat].text=="Still there?",chat[#chat].text)
+check("shown as sending",visible("Sending...")~=nil and #bob.outbox==1)
+deliver();check("then delivered",#bob.outbox==0 and visible("Delivered")~=nil and bob.msgs[#bob.msgs].text=="Still there?")
+check("box cleared",replyBox.text=="")
+offline.Bob=true;replyBox:SetText("Hello?");replyBox.script.OnEnterPressed(replyBox);step(.2);deliver()
+check("failure visible",visible("Not delivered, offline")~=nil and bob.outbox[1].failed~=nil)
+offline.Bob=nil
+for _,f in ipairs(frames) do if f.entry and f.entry.failed and f:IsVisible() then f.script.OnMouseUp(f);break end end
+deliver();check("click retries",#bob.outbox==0 and bob.msgs[#bob.msgs].text=="Hello?",#bob.outbox)
+C_ChatInfo.SendChatMessage,S.realSend=function() end,C_ChatInfo.SendChatMessage
+S.whisper(bob,"lost");step(16);check("silence is not shown as sent",bob.outbox[1] and bob.outbox[1].failed=="Not confirmed")
+bob.outbox={};C_ChatInfo.SendChatMessage=S.realSend
+searchBox:SetText("annie");searchBox.script.OnTextChanged(searchBox,true);step(.2)
+local rows=0;for _,f in ipairs(frames) do if f.thread and f.badge and f:IsVisible() then rows=rows+1 end end
+check("search filters",rows==1,rows);searchBox.script.OnEscapePressed(searchBox);searchBox.script.OnTextChanged(searchBox,true)
+click("Open deals");check("open deals filter",visible("Gone")==nil);for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" then f.script.OnClick(f) end end;step(.2)
+click("Deals");fire("CHAT_MSG_WHISPER","hello again","Gone-TestRealm");step(.2)
+local pop=visible("hello again");check("toast away from chats",pop~=nil)
+pop.parent.script.OnMouseUp(pop.parent);step(.2)
+check("toast opens the chat",not S.thread("Gone").unread and visible("Message Gone")~=nil,S.unread())
+-- Following up on a decline from the toast.
+do
+    local g=S.thread("Gone")
+    local was={offer=g.offer,max=g.max,contact=S.db.contacts[g.key]}
+    offline.Gone=nil
+    local function reply(text)
+        g.offer,g.max,g.state=800000,900000,"sent"
+        click("Deals");fire("CHAT_MSG_WHISPER",text,"Gone-TestRealm");step(.2)
+    end
+    local function press(label,want,state,price)
+        reply("no");step(.6)
+        local n=#chat
+        check("toast follow-up: "..label,click(label) and #chat==n+1 and chat[#chat].to:find("^Gone")~=nil and chat[#chat].text==S.fill(S.set[want],g,price),chat[#chat].text)
+        check("toast follow-up state: "..label,g.state==state and g.offer==price and not g.unread,g.state)
+        deliver();check("toast gone after "..label,visible("Offer 80g again")==nil)
+    end
+    press("Offer 80g again","msgOffer","sent",800000)
+    press("Accept 80g","msgAccept","agreed",800000)
+    press("Counter 90g","msgCounter","sent",900000)
+    press("No thanks","msgClose","closed",800000)
+    reply("no");local n=#chat;click("Counter 90g");check("a toast that just appeared ignores clicks",#chat==n and g.state=="replied")
+    step(.6);local send=C_ChatInfo.SendChatMessage
+    C_ChatInfo.SendChatMessage=function() error("no") end;click("Counter 90g");C_ChatInfo.SendChatMessage=send
+    check("toast shows why it failed",visible("WoW refused the whisper")~=nil and g.unread~=nil and g.offer==800000)
+    local b=visible("Counter 90g");b.script.OnEnter(b);b.script.OnLeave(b)
+    reply("85g");check("counter never exceeds their price",visible("Accept 85g")~=nil and visible("Counter 85g")~=nil)
+    reply("120g");check("asking for more counts as a decline",visible("Accept 120g")~=nil and visible("Counter 90g")~=nil)
+    b=visible("Accept 120g");b.script.OnEnter(b);b.script.OnLeave(b)
+    for _,text in ipairs({"yes","70g","what item?"}) do reply(text);check("no follow-ups for "..text,S.followUps(g)==nil and visible("Offer 80g again")==nil) end
+    reply("no");S.db.blocked[g.key]=g.seller;check("no follow-ups when blocked",S.followUps(g)==nil);S.db.blocked[g.key]=nil
+    g.offer,g.max,g.unread,g.intent,g.counter,g.outbox,S.db.contacts[g.key]=was.offer,was.max,nil,nil,nil,{},was.contact
+    offline.Gone=true;click("Chats");step(.2)
+end
+S.thread("Gone").state="offline"
+do
+    if DUMP or SHOT then
+    local a=S.thread("Annie")
+    local msgs=a.msgs;local t0=S.now()-1500
+    a.msgs={{me=true,text=S.fill(S.set.msgOffer,a,a.offer),at=t0},{text="hey, which one is that?",at=t0+400},{me=true,text="The Libram of Focus you have listed at 100g",at=t0+430},{text="oh right",at=t0+470},{text="hmm could you do 90g? been trying to sell it for a while and the deposit is killing me",at=t0+480}}
+    local st,co,it=a.state,a.counter,a.intent;a.state,a.counter,a.intent="replied",900000,"price"
+    S.showThread(a)
+    fire("CHAT_MSG_WHISPER","yeah sure","Zed-TestRealm")
+    step(.3)
+    S.dumpState={a,msgs,st,co,it}
+    end
+    local function font(f) return _G[f.kind=="Button" and not f.enabled and f.offFont or f.font] end
+    local function place(f)
+        if f==UIParent then return 0,0,1000,700 end
+        local px,py,pw,ph=place(f.parent)
+        if f.all or not f.point then return px,py,pw,ph end
+        local k,q=f:GetEffectiveScale(),{unpack(f.point)}
+        local w,h=(f.w or 200)*k,(f.h or 14)*k
+        for i,v in ipairs(q) do if type(v)=="number" then q[i]=v*k end end
+        if q[1]=="TOPLEFT" and q[3]=="BOTTOMLEFT" then return px+q[4],py+ph-q[5],w,h end
+        if q[1]=="LEFT" then return px+q[4],py+(ph-h)/2-q[5],w,h end
+        if q[1]=="CENTER" then return px+(pw-w)/2,py+(ph-h)/2,w,h end
+        if q[1]=="TOPRIGHT" then return px+pw-w+q[2],py-q[3],w,h end
+        if q[1]=="BOTTOMRIGHT" then return px+pw-w+q[2],py+ph-h-q[3],w,h end
+        if q[1]=="BOTTOMLEFT" then return px+q[4],py+ph-h-q[5],w,h end
+        return px+q[2],py-q[3]-(f.parent.kind=="ScrollFrame" and f.parent.scrolled or 0),w,h
+    end
+    drawPage=function(out)
+    if SHOT and out~=S.keepChart then S.hideChart() end
+    for _,f in ipairs(frames) do if f.child then f.child.point={"TOPLEFT",0,0} end end
+    -- Parents before children, in creation order.
+    local kids={};for _,f in ipairs(frames) do if f.parent then kids[f.parent]=kids[f.parent] or {};table.insert(kids[f.parent],f) end end
+    local function draw(f,clip)
+        if not f.shown then return end
+        if f.kind=="Line" then
+            local x,y=place(f.parent)
+            local k=f.parent:GetEffectiveScale()
+            out(table.concat({"line",x+f.from[1]*k,y-f.from[2]*k,x+f.to[1]*k,y-f.to[2]*k,f.fill[1],f.fill[2],f.fill[3],1,"","","",""},"\t"))
+            return
+        end
+        local x,y,w,h=place(f)
+        if f.kind=="ScrollFrame" then clip={x,y,w,h} end
+        local function line(kind,c,str,extra) out(table.concat({kind,x,y,w,h,c[1],c[2],c[3],c[4] or 1,clip and table.concat(clip,",") or "",f.justify or (f.kind=="Button" and "CENTER") or "LEFT",f.wrap and 1 or 0,extra or "",str or ""},"\t")) end
+        if f.alpha==.4 and f.kind=="CheckButton" then line("rect",{.3,.3,.3}) end
+        if f.edge and f.edge[4]>0 then line("rect",f.edge);local k=f:GetEffectiveScale();x,y,w,h=x+k,y+k,w-2*k,h-2*k end
+        if f.fill and f.layer~="HIGHLIGHT" then line("rect",f.fill) end
+        if f.texture and f.layer~="HIGHLIGHT" and f.layer~="CHECKED" then line("rect",tostring(f.texture):find("SortArrow") and {1,.8,.2} or {.45,.40,.55}) end
+        if f.layer=="CHECKED" and f.parent.checked then line("text",f.color,"x","M") end
+        if f.kind=="Button" and f.text~="" and not f.flat then line("rect",f.enabled and {.35,.06,.05} or {.2,.2,.2}) end
+        local function words() if (f.kind=="FontString" or f.kind=="Button" or f.kind=="EditBox") and f.text~="" then
+            if f.kind=="FontString" and f.point and f.point[1]=="CENTER" then f.justify="CENTER" end
+            local o=font(f)
+            if f.inset or f.kind=="EditBox" and h<30 then local d=(f.inset or 7)*f:GetEffectiveScale();x,w,y=x+d,w-2*d,y+(h-12)/2;h=12 end
+            line("text",f.color or o and o.color or {1,1,1},(f.text:gsub("\n"," ")),o and (o.base=="GameFontHighlightLarge" and "L" or o.base=="GameFontHighlightSmall" and "S") or "")
+        end end
+        if not f.flat then words() end
+        for _,k in ipairs(kids[f] or {}) do draw(k,clip) end
+        if f.flat then words() end
+    end
+    draw(UIParent)
+    end
+    if DUMP or SHOT then
+        if DUMP then drawPage(DUMP) end
+        if SHOT then
+            drawPage(SHOT("chats"));S.setLook("theme","parchment");step(.2);drawPage(SHOT("chats-parchment"))
+            S.setLook("theme","arcane");step(.2);drawPage(SHOT("chats-arcane"));S.setLook("theme","ledger");step(.2)
+            click("Deals");fire("CHAT_MSG_WHISPER","nah too low","Zed-TestRealm");step(.3);drawPage(SHOT("toast"));click("Chats");step(.2)
+        end
+        local d=S.dumpState
+        d[1].msgs,d[1].state,d[1].counter,d[1].intent=d[2],d[3],d[4],d[5]
+    end
+end
+
+-- Location ----------------------------------------------------------------------
+do
+    local bob,annie=S.thread("Bob"),S.thread("Annie")
+    local opened,blizzard=0,CreateFrame("Frame")
+    blizzard:RegisterEvent("WHO_LIST_UPDATE");blizzard:SetScript("OnEvent",function() opened=opened+1 end)
+    click("Chats");step(70);local n=#who.sent
+    S.showThread(bob);step(.2)
+    check("opening a chat looks up the seller",#who.sent==n+1 and who.sent[#who.sent]=='n-"Bob"' and who.ui==true,who.sent[#who.sent])
+    check("lookup shown",visible("Looking up location")~=nil)
+    who.results={{fullName="Bobby",area="Orgrimmar"},{fullName="Bob-TestRealm",area="Ironforge"}}
+    fire("WHO_LIST_UPDATE");step(.3)
+    check("exact name gives the zone",visible("Ironforge")~=nil and visible("Orgrimmar")==nil)
+    check("who window stays closed",opened==0 and who.ui==false)
+    fire("WHO_LIST_UPDATE");check("who window works again",opened==1,opened)
+    S.showThread(annie);step(.2);check("no lookup right after another",#who.sent==n+1 and visible("Click to find location")~=nil)
+    step(6);click("Click to find location");check("click looks up",#who.sent==n+2)
+    who.results={};fire("WHO_LIST_UPDATE");step(.3);check("not found is said",visible("Not found, may be offline")~=nil)
+    step(6);S.showThread(bob);step(.2);check("fresh place is reused",#who.sent==n+2 and visible("Ironforge")~=nil)
+    step(120);check("old place shows its age",visible("2m ago")~=nil)
+    click("Ironforge");check("click refreshes",#who.sent==n+3)
+    step(9);check("lost lookup gives up",visible("Looking up")==nil and visible("Ironforge")~=nil and who.ui==false)
+    click("Ironforge");C_FriendList.SendWho("mage");opened=0;fire("WHO_LIST_UPDATE");check("own who is left alone",opened==1,opened)
+    step(6);local real=C_FriendList.SendWho;C_FriendList.SendWho=function() error("no") end
+    click("Ironforge");C_FriendList.SendWho=real;opened=0;fire("WHO_LIST_UPDATE");check("refused lookup cleans up",opened==1 and visible("Looking up")==nil)
+    blizzard:UnregisterEvent("WHO_LIST_UPDATE")
+end
+
+-- COD ---------------------------------------------------------------------------
+local annie=S.thread("Annie")
+mailbox={{sender="Annie",cod=annie.offer*10,id=100,name=names[100]}};fire("MAIL_INBOX_UPDATE")
+check("COD scam flagged",annie.mail and not annie.mail.good)
+mailbox={{sender="Annie",cod=annie.offer,id=102,name=names[102]}};fire("MAIL_INBOX_UPDATE")
+check("wrong item flagged",annie.mail and not annie.mail.good)
+mailbox={{sender="Annie",cod=annie.offer,id=100,name=names[100]}};fire("MAIL_INBOX_UPDATE")
+check("COD match",annie.mail and annie.mail.good)
+TakeInboxItem(1,1);step(1)
+check("not recorded before paying",#S.lots()==0)
+gold=gold-annie.offer;step(.3)
+check("purchase recorded",#S.lots()==1 and S.cost(100)==annie.offer,S.cost(100))
+check("deal bought",annie.state=="bought",annie.state)
+mailbox={};fire("MAIL_INBOX_UPDATE");check("mail note cleared",annie.mail==nil)
+
+-- Trade -------------------------------------------------------------------------
+bob.state,bob.offer="agreed",800000;partner="Bob"
+fire("TRADE_SHOW");tradeBox={id=100,name=names[100],gold=900000};fire("TRADE_ACCEPT_UPDATE",0,1)
+check("trade over agreed price warns",printed[#printed]:find("CAREFUL",1,true)~=nil)
+tradeBox.gold=800000;fire("TRADE_ACCEPT_UPDATE",1,1);tradeBox={};fire("TRADE_ACCEPT_UPDATE",0,0);fire("TRADE_CLOSED");fire("UI_INFO_MESSAGE",1,"Trade complete.")
+check("trade recorded",#S.lots()==2 and bob.state=="bought",#S.lots())
+fire("TRADE_SHOW");tradeBox={id=100,name=names[100],gold=1};fire("TRADE_ACCEPT_UPDATE",1,0);fire("TRADE_CLOSED");step(6);fire("UI_INFO_MESSAGE",1,"Other")
+check("cancelled trade ignored",#S.lots()==2)
+C_AuctionHouse.PlaceBid(55,777700);fire("AUCTION_HOUSE_PURCHASE_COMPLETED",55)
+check("auction purchase recorded",S.cost(102)==777700,S.cost(102))
+
+-- Closing chats ------------------------------------------------------------------
+do
+    local list=S.threads()
+    local function row(t) for _,f in ipairs(frames) do if f.thread==t and f.badge and f:IsVisible() then return f end end end
+    local function press(b) b.script.OnClick(b);step(.2) end
+    local function tab(name) for _,f in ipairs(frames) do if f.kind=="Button" and f.text==name and f:IsVisible() then press(f);return end end error("no tab "..name) end
+    local saved={};for i,t in ipairs(list) do saved[i]=t end
+    for i=#list,1,-1 do list[i]=nil end
+    local function new(name,state,age,unread)
+        local t={key=S.playerKey(name),seller=name,msgs={{text="hi",at=S.now()-age}},id=100,name=names[100],ask=1000000,offer=800000,max=900000,resale=1100000,state=state,at=S.now()-age,unread=unread}
+        list[#list+1]=t
+        return t
+    end
+    local a,b,c=new("Ca","sent",60),new("Cb","sent",60),new("Cc","sent",60)
+    -- Only sellers who replied are listed.
+    local quiet=new("Quiet","sent",90000);quiet.msgs[1].me=true
+    click("Chats");S.showThread(b);step(.2)
+    check("no reply, not listed",row(quiet)==nil and row(a)~=nil)
+    check("no reply, not counted as old",#S.oldChats()==0)
+    searchBox:SetText("quiet");searchBox.script.OnTextChanged(searchBox,true);step(.2)
+    check("search does not list it either",row(quiet)==nil)
+    searchBox:SetText("");searchBox.script.OnTextChanged(searchBox,true)
+    list[1],list[2],list[3]=nil,nil,nil;list[1],list[4]=quiet,nil;step(.2);S.refresh();step(.2)
+    check("says nobody replied yet",visible("No replies yet.")~=nil)
+    fire("CHAT_MSG_WHISPER","hm","Quiet-TestRealm");step(.2);check("a first reply lists it",row(quiet)~=nil)
+    list[1],list[2],list[3]=a,b,c;S.showThread(b);step(.2)
+    check("no tidy button without old chats",visible("old chat")==nil)
+    local n=#chat
+    press(row(b).close)
+    check("row x closes",b.state=="closed" and row(b)==nil and row(a)~=nil)
+    check("next chat takes its place",visible("Message Cc")~=nil)
+    press(row(a).close);check("closing another chat keeps yours open",visible("Message Cc")~=nil and a.state=="closed")
+    click("Close chat");check("all closed",visible("No open chats.")~=nil and visible("Sellers appear here")~=nil)
+    check("closing sends nothing",#chat==n)
+    tab("Closed");check("closed tab lists them",row(a) and row(b) and row(c) and not row(a).close:IsVisible())
+    press(row(b));click("Reopen");check("reopened",b.state=="sent" and row(b)==nil);tab("All");check("back in the list",row(b)~=nil)
+    fire("CHAT_MSG_WHISPER","yes","Ca-TestRealm");step(.2);check("a reply reopens",a.state=="replied" and row(a)~=nil)
+    -- Bulk close
+    local day=90000
+    local old,off,read=new("Old","sent",day),new("Off","offline",day),new("Read","replied",day)
+    local deal,unread,got=new("Deal","agreed",day),new("Unread","replied",day,1),new("Got","bought",day)
+    local owned=S.committed(100)
+    for i=1,4 do new("Fill"..i,"sent",60) end
+    S.refresh();step(.2)
+    local shownRows=0;for _,f in ipairs(frames) do if f.thread and f.badge and f:IsVisible() then shownRows=shownRows+1 end end
+    check("list stays full beside the button",shownRows==8,shownRows)
+    if DUMP_TIDY then drawPage(DUMP_TIDY) end
+    if SHOT then drawPage(SHOT("tidy")) end
+    S.showThread(old);step(.2);n=#chat
+    check("bulk close counts",click("Close 4 old chats"))
+    check("old chats closed",old.state=="closed" and off.state=="closed" and read.state=="closed" and got.state=="closed")
+    check("deals, unread and recent chats stay",deal.state=="agreed" and unread.state=="replied" and b.state=="sent")
+    check("bulk close sends nothing",#chat==n and visible("old chat")==nil and visible("Message Old")==nil)
+    check("closed purchases still count",S.committed(100)==owned,S.committed(100))
+    fire("CHAT_MSG_WHISPER","thanks","Got-TestRealm");check("a bought chat reopens as bought",got.state=="bought")
+    fire("CHAT_MSG_WHISPER","stop whispering me","Off-TestRealm");step(.2)
+    check("closed but unread stays visible",off.state=="closed" and off.unread and visible("Off")~=nil)
+    S.db.blocked[off.key]=nil
+    for i=#list,1,-1 do list[i]=nil end
+    for i,t in ipairs(saved) do list[i]=t end
+    S.showThread(bob);step(.2)
+end
+
+-- Sell --------------------------------------------------------------------------
+local cost=S.cost(100)
+bags={{itemID=100,itemName=names[100],stackCount=1,hyperlink=itemLink(100)},{itemID=102,itemName=names[102],stackCount=1,hyperlink=itemLink(102)}}
+books[100]={listing(1,100,1100000,"Bob"),listing(2,100,1000000,"Me",true)}
+books[102]={listing(3,102,500000,"Bob")}
+click("Sell")
+for _=1,20 do step(.3);deliver() end
+local a,b
+for _,g in ipairs(S.sale.rows) do if g.id==100 then a=g else b=g end end
+check("matches own lowest",a.price==1000000,a.price)
+check("never below cost by default",b.price==S.floorPrice(777700) and b.below and not S.ready(b),b.price)
+if SHOT then drawPage(SHOT("sell")) end
+check("floor breaks even",S.net(S.floorPrice(777700))>=777700,S.net(S.floorPrice(777700)))
+books[100]={listing(1,100,1100000,"Bob")};step(121);for _=1,20 do step(.3);deliver() end
+a=S.nextSale()
+check("undercuts by one silver",a.price==1099900,a.price)
+for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then box=f end end
+box.focus=true;box.text="105g";click("List Libram")
+check("typed sale price applies before listing",#posted==0 and S.nextSale().price==1050000,S.nextSale().price)
+S.setSalePrice(S.nextSale(),nil);step(.2)
+check("list click",click("List Libram"))
+check("posted once",#posted==1 and posted[1].price==1099900 and posted[1].bid==nil,#posted)
+check("double click guarded",not click("List Libram") and #posted==1,#posted)
+fire("AUCTION_HOUSE_AUCTION_CREATED",9);table.remove(bags,1);step(.3)
+check("listed status",visible("Listed Libram of Focus")~=nil)
+check("below cost not offered",visible("Nothing ready to list")~=nil)
+S.setSalePrice(S.sale.rows[1],700000);step(.3)
+posted.confirm=true
+check("typed price can list",click("List Quiet Axe"));check("confirmation asked",visible("Confirm: list")~=nil)
+click("Confirm: list");check("confirmed",posted[#posted].confirmed and posted[#posted].price==700000)
+fire("AUCTION_HOUSE_AUCTION_CREATED",10)
+
+if SHOT then step(.3);drawPage(SHOT("sell-end")) end
+-- History -----------------------------------------------------------------------
+do
+    local DAY=86400
+    local function update() fire("MAIL_INBOX_UPDATE");step(.2) end
+    local function sale(name,bid,ago,count) return {sold=name,bid=bid,deposit=500,fee=bid*.05,money=bid*.95+500,count=count,expires=server-(ago or 0)+30*DAY} end
+    check("listing logged",S.log()[1].kind=="listed" and S.log()[1].id==102 and S.log()[1].deposit==500 and #S.log()==2,#S.log())
+    local before=S.history()
+    check("stock counted",before.stock==3 and before.sold==0,before.stock)
+    -- Two copies of 100 were bought, Annie's first. The older one sells first.
+    local lots=S.lots()
+    mailbox={sale(names[100],1100000)};update()
+    local e=S.log()[1]
+    check("sale recorded after the cut",e.kind=="sold" and e.net==1045000 and e.cut==55000,e.net)
+    check("oldest purchase used",e.cost==annie.offer and lots[3].sold==1 and not lots[2].sold,e.cost)
+    check("sale announced",printed[#printed]:find("1 sale added",1,true)~=nil,printed[#printed])
+    local n=#S.log()
+    for _=1,5 do step(20);update() end
+    check("same mail counted once",#S.log()==n,#S.log())
+    mailbox[1].money=0;update();check("emptied mail counted once",#S.log()==n,#S.log())
+    mailbox[2]=sale(names[100],1100000);update()
+    check("identical second sale counted",#S.log()==n+1 and S.log()[1].cost==800000,S.log()[1].cost)
+    mailbox={sale("Farmed Cloth",20000,0,5)};update()
+    check("sale without a purchase earns nothing",S.log()[1].cost==nil and S.gain(S.log()[1])==nil)
+    mailbox={sale(names[102],900000)};mailbox[1].kind="seller_temp_invoice";n=#S.log();update()
+    check("pending sale ignored",#S.log()==n)
+    mailbox={{subject="Auction expired: Quiet Axe",id=102,name=names[102],expires=server+30*DAY}};update();update()
+    check("expired auction costs the deposit once",S.log()[1].kind=="expired" and S.log()[1].loss==500 and #S.log()==n+1,S.log()[1].loss)
+    local h=S.history()
+    check("profit adds up",h.profit==2*1045000-annie.offer-800000-500,h.profit)
+    check("today and week",h.days[S.DAYS].profit==h.profit and h.week==h.profit and h.sold==2 and h.wins==2)
+    check("stock after sales",h.stock==1 and h.stockCost==777700,h.stockCost)
+    -- One mail for more copies than were bought.
+    S.recordBuy(100,names[100],1000001,2,nil)
+    mailbox={sale(names[100],3000001,0,3)};mailbox[1].fee,mailbox[1].money=150000,2850501;update()
+    local x,y=S.log()[2],S.log()[1]
+    check("stack split by purchase",x.qty==2 and x.cost and y.qty==1 and not y.cost and x.net+y.net==2850001,x.net+y.net)
+    mailbox={sale(names[102],1000000,3*DAY)};update()
+    check("no match before the purchase",S.log()[1].cost==nil and S.log()[1].at<=server-3*DAY+1)
+    mailbox={};update()
+
+    S.db.log.Other={{kind="sold",id=100,name=names[100],qty=1,net=500000,cut=1,cost=600000,at=S.now()-2*DAY,bought=S.now()-3*DAY}}
+    local mine=S.history(false).profit
+    check("all characters",S.history(true).profit==mine-100000 and S.history(false).profit==mine)
+    S.db.log.Other=nil;S.historyChanged()
+    click("History")
+    check("history draws",visible("Total profit")~=nil and visible("Farmed Cloth")~=nil and visible("No purchase recorded")~=nil)
+    click("Not sold");check("filter",visible("Deposit lost")~=nil and visible("Farmed Cloth")==nil)
+    for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="Bought" and f:IsVisible() then f.script.OnClick(f);step(.2) end end
+    click("Quiet Axe");check("can mark as gone",click("Not in stock") and S.history(false).stock==0,S.history(false).stock)
+    check("and undo it",click("Back in stock") and S.history(false).stock==1)
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+    if DUMP_HISTORY or SHOT then
+        local log,old=S.log(),S.db.log[S.me]
+        S.db.log[S.me]={}
+        for i,v in ipairs(old) do S.db.log[S.me][i]=v end
+        for i,g in ipairs({42,-18,0,75,120,31,-40,0,66,90,12,154,38}) do
+            local at=S.now()-(14-i)*DAY
+            if g~=0 then table.insert(S.db.log[S.me],{kind="sold",id=i%2==0 and 100 or 102,name="x",qty=1,cost=850000,net=850000+g*10000,cut=50000,at=at,bought=at-DAY*i/3}) end
+        end
+        for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" and f:IsVisible() then f.script.OnClick(f) end end
+        S.historyChanged();step(.3);if DUMP_HISTORY then drawPage(DUMP_HISTORY) end;if SHOT then drawPage(SHOT("history"));S.setLook("theme","daylight");step(.2);drawPage(SHOT("history-daylight"));S.setLook("theme","ledger");step(.2) end
+        S.db.log[S.me]=old;S.historyChanged()
+    end
+    -- Speed and size with a long history.
+    local real,realLots=S.db.log[S.me],S.db.lots[S.me]
+    S.db.log[S.me],S.db.lots[S.me]={},{}
+    for i=1,2000 do
+        S.db.log[S.me][i]={kind="sold",id=100,name="a",qty=1,net=2,cost=i%2==0 and 1 or nil,cut=0,at=S.now()-i*600,bought=S.now()-i*700}
+        S.db.lots[S.me][i]={id=100,name="a",qty=1,cost=1,at=S.now()-i*600}
+    end
+    S.recordListing({id=100,name="a",qty=1,price=5})
+    check("history is capped, profit kept last",#S.log()==2000 and S.history(false).sold==1000,S.history(false).sold)
+    S.historyChanged();local t=os.clock();S.history(false);t=os.clock()-t
+    check("long history is quick",t<.2,t)
+    S.db.log[S.me],S.db.lots[S.me]=real,realLots;S.historyChanged()
+end
+
+-- Random suffixes and failures -----------------------------------------------------
+click("Deals")
+browse.results={{itemKey={itemID=101,itemLevel=0,itemSuffix=7}}};books[101]={listing(1,101,500000,"Bob")}
+S.findSellers(S.items[101],400000);step(.2);deliver();deliver()
+check("suffix item removed",S.db.variants[101]==true and S.offer.count==0)
+S.offer=nil;browse.results={};S.findSellers(S.items[100],850000);step(.2);deliver()
+check("no listings explained",S.offer.status=="Nobody else is selling this right now.",S.offer.status)
+silent=true;S.findSellers(S.items[100],850000);step(20);silent=false
+check("silent AH times out",S.offer.status:find("did not answer",1,true)~=nil and not S.offer.busy,S.offer.status)
+S.findSellers(S.items[100],850000);fire("AUCTION_HOUSE_CLOSED");step(.3)
+check("closing cancels",not S.searching())
+click("Settings");check("settings draws",visible("Minimum profit")~=nil)
+do
+    local function box(value) for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() and f.text==value then return f end end end
+    local function type_(b,str) b.focus=true;b:SetText(str);if b.script.OnTextChanged then b.script.OnTextChanged(b,true) end end
+    click("Messages")
+    local b,good=box(S.set.msgOffer),"Selling {item} for {offer}?"
+    type_(b,good);step(3);check("typing is not replaced",b.text==good,b.text)
+    b:ClearFocus();step(3);check("template saved on leaving the box",S.set.msgOffer==good and b.text==good,b.text)
+    type_(b,"Hello there");b:ClearFocus();step(3)
+    check("no parameters needed",S.set.msgOffer=="Hello there" and visible("Saved.")~=nil and not visible("Not saved"),S.set.msgOffer)
+    type_(b,"For {price}?");b:ClearFocus();step(3)
+    check("unknown parameter is pointed out",S.set.msgOffer=="For {price}?" and visible("{price} is not a parameter")~=nil,S.set.msgOffer)
+    type_(b,good);b:ClearFocus();step(3)
+    local chips={}
+    for _,f in ipairs(frames) do if f.kind=="Button" and f:IsVisible() and tostring(f.text):find("^{%a+}$") then chips[#chips+1]=f end end
+    check("every message shows its parameters",#chips==4*#S.params,#chips)
+    local last=chips[#chips];check("parameters fit their card",last.point[2]+last.w<=last.parent.w-10,last.point[2]+last.w)
+    chips[4].script.OnClick(chips[4]);step(3)
+    check("parameter goes at the end",b.text==good.."{seller}" and b.focus and S.set.msgOffer==good,b.text)
+    b.cursor=0;chips[3].script.OnClick(chips[3]);b:ClearFocus();step(3)
+    check("parameter goes at the cursor and is saved",S.set.msgOffer=="{ask}"..good.."{seller}",S.set.msgOffer)
+    type_(b,("x"):rep(198));b.cursor=nil;chips[1].script.OnClick(chips[1])
+    check("parameter is never cut off",b.text==("x"):rep(198) and visible("No room for {item}")~=nil,b.text)
+    type_(b,good);b:ClearFocus();step(3)
+    for _,k in ipairs(S.params) do
+        local out=S.fill("{"..k.."}",{id=100,name="Libram of Focus",ask=1000000,seller="Bob-Realm"},900000)
+        check("parameter is filled in: "..k,out~="" and not out:find("{",1,true),out)
+    end
+    type_(b,"Selling |?");b:ClearFocus();step(3)
+    check("refused template stays to be fixed",b.text=="Selling |?" and S.set.msgOffer==good and visible("Not saved")~=nil,b.text)
+    b.focus=true;b.script.OnEscapePressed(b);step(.3);check("escape restores the saved template",b.text==good and not visible("Not saved"),b.text)
+    type_(b,S.defaults.msgOffer);b.script.OnEnterPressed(b);step(3);check("enter saves",S.set.msgOffer==S.defaults.msgOffer and b.text==S.defaults.msgOffer,b.text)
+    click("Offers")
+    local r=box("85");type_(r,"80%");r:ClearFocus();step(2);check("number saved on leaving the box",S.set.openPct==80 and r.text=="80",r.text)
+    type_(r,"abc");r:ClearFocus();step(2);check("bad number goes back",r.text=="80",r.text)
+    local l=box("60");type_(l,"95");l:ClearFocus();step(2);check("lowest offer stops at the first offer",S.set.lowPct==80 and l.text=="80",l.text)
+    type_(r,"70");r:ClearFocus();step(2);check("first offer takes the lowest with it",S.set.openPct==70 and S.set.lowPct==70 and l.text=="70",l.text)
+    S.set.openPct,S.set.lowPct=S.defaults.openPct,S.defaults.lowPct;S.rerank();step(.3)
+    for str,want in pairs({["6"]=21600,["6h"]=21600,["1.5h"]=5400,["30m"]=1800,["1h 30m"]=5400,["90 M"]=5400,["0"]=0,["0m"]=0,["999"]=604800}) do
+        check("wait "..str,S.parseWait(str)==want,S.parseWait(str))
+    end
+    for _,str in ipairs({"","abc","h","m","-1","5x"}) do check("bad wait "..str,S.parseWait(str)==nil,S.parseWait(str)) end
+    for _,v in ipairs({0,1800,3600,5400,604800}) do check("wait text round trip "..v,S.parseWait(S.waitText(v))==v,S.waitText(v)) end
+    local offer,contacts=S.offer,S.db.contacts
+    local seller={seller="Cooldowntest",price=1000000,qty=1}
+    S.offer={id=100,item=S.items[100],amount=500000,rows={seller},count=0}
+    S.db.contacts={[S.playerKey("Cooldowntest")]=S.now()-7200}
+    S.recheckSellers();check("default cooldown blocks",S.set.cooldown==21600 and seller.skip=="Contacted 2h ago",seller.skip)
+    local c=box("6h");type_(c,"1h");c:ClearFocus();step(.5)
+    check("shorter cooldown applies at once",S.set.cooldown==3600 and c.text=="1h" and not seller.skip and S.offer.count==1,seller.skip)
+    type_(c,"3h");c:ClearFocus();step(.5);check("longer cooldown applies at once",seller.skip~=nil and S.offer.count==0)
+    type_(c,"abc");c:ClearFocus();step(.5);check("bad cooldown goes back",S.set.cooldown==10800 and c.text=="3h",c.text)
+    S.db.contacts[S.playerKey("Cooldowntest")]=S.now()
+    type_(c,"0");c:ClearFocus();step(.5);check("zero means no wait",S.set.cooldown==0 and not seller.skip and S.cooldownNote():find("right away",1,true)~=nil,seller.skip)
+    S.offer,S.db.contacts,S.set.cooldown=offer,contacts,S.defaults.cooldown;S.refresh();step(.3)
+end
+do
+    for id,want in pairs({[100]="formulas",[101]="armor",[201]="shield",[202]="jewelry",[203]="trinket",[204]="weapon",[205]="rest",[206]="rest",
+        [207]="plans",[208]="schematics",[209]="recipes",[210]="pets",[211]="rest"}) do
+        local got=S.kind({id=id,name="Thing"});check("kind "..id,got==want,got)
+    end
+    check("kind by name",S.kind({id=212,name="Schematic: Thing"})=="schematics")
+    check("name alone does not make a recipe",S.kind({id=213,name="Design: Thing"})=="rest")
+    check("kind of an unknown item",S.kind({id=999,name="Plans: Thing"})=="plans" and S.kind({id=999,name="Thing"})=="rest")
+    local function has(id) for _,c in ipairs(S.candidates()) do if c.id==id then return true end end return false end
+    local function toggle(kind) for _,f in ipairs(frames) do if f.kind=="CheckButton" and f.kindName==kind and f:IsVisible() then
+        f.checked=not f.checked;f.script.OnClick(f);step(.2);return f end end end
+    click("Deal limits")
+    check("types start on",has(100) and next(S.db.skipKinds)==nil)
+    local b=toggle("formulas")
+    check("type turned off",b and not b.checked and not has(100) and ThriftyJenkinsDB.skipKinds.formulas==true)
+    toggle("formulas");check("type turned back on",has(100) and next(S.db.skipKinds)==nil)
+    toggle("rest");check("other types stay",has(100) and not S.kindShown({id=205,name="Thing"}) and not S.kindShown({id=206,name="Thing"}));toggle("rest")
+    local boxes=0;for _,f in ipairs(frames) do if f.kind=="CheckButton" and f.kindName and f:IsVisible() then boxes=boxes+1 end end
+    check("one box per type",boxes==16 and #S.kinds==16,boxes)
+    -- Gear filters, with the original defaults.
+    S.watchCatalog[901]="armor/g--";S.watchCatalog[902]="armor/b--";S.watchCatalog[903]="armor/e--";S.watchCatalog[904]="armor/b-c"
+    S.watchCatalog[905]="armor/gr-";S.watchCatalog[906]="armor/---"
+    for id=901,909 do instant[id]={"INVTYPE_FEET",4,2} end;instant[273884]=instant[901]
+    local function shown(id,quality,name) return S.kindShown({id=id,name=name or "Thing",quality=quality or 3}) and true or false end
+    check("gear defaults",not shown(901) and shown(902) and shown(903) and not shown(904) and not shown(905) and not shown(906) and not shown(907))
+    check("gear filters leave other types alone",shown(205) and shown(100) and shown(999))
+    toggle("armor");check("armor off hides it in every quality",not shown(902) and not shown(903) and shown(205));toggle("armor")
+    -- Settings saved when crafting materials, consumables and the rest were separate.
+    S.db.skipKinds.mats=true;fire("ADDON_LOADED","ThriftyJenkins");check("one old type off keeps the rest on",next(S.db.skipKinds)==nil)
+    for _,k in ipairs({"mats","consumes","other"}) do S.db.skipKinds[k]=true end
+    fire("ADDON_LOADED","ThriftyJenkins");check("all old types off turns the rest off",S.db.skipKinds.rest==true and S.db.skipKinds.mats==nil)
+    fire("ADDON_LOADED","ThriftyJenkins");check("the rest stays off after a reload",S.db.skipKinds.rest==true);S.db.skipKinds.rest=nil
+    toggle("gearGreen");check("fixed greens only",shown(901) and not shown(905));toggle("gearGreen")
+    toggle("gearRare");check("rare off",not shown(902) and shown(903));toggle("gearRare")
+    toggle("gearEpic");check("epic off",not shown(903) and shown(902));toggle("gearEpic")
+    toggle("gearCrafted");check("crafted on",shown(904) and shown(273884) and not shown(907));toggle("gearCrafted")
+    toggle("gearUnknown");check("unknown source on",shown(907) and not shown(907,2) and not shown(907,1) and not shown(907,3,"Thing of the Bear") and not shown(273884));toggle("gearUnknown")
+    for _,k in ipairs({"gearGreen","gearRare","gearEpic","gearCrafted","gearUnknown"}) do check("restored "..k,S.set[k]==S.defaults[k]) end
+    if DUMP_SETTINGS then drawPage(DUMP_SETTINGS) end
+end
+-- Themes
+do
+    local T=S.theme
+    check("themes are listed",#S.themes==10 and #S.accents==9,#S.themes)
+    local worst,where=99,""
+    local function need(name,a,b) local c=S.contrast(a,b);if c<worst then worst,where=c,name end end
+    for _,who in ipairs({"SHAMAN","PRIEST"}) do
+        class=who
+        for _,t in ipairs(S.themes) do for _,a in ipairs(S.accents) do
+            local c,name=S.resolveTheme(t.key,a.key),t.key.."/"..a.key.."/"..who.." "
+            for _,on in ipairs({"bg","side","panel","raised"}) do for _,role in ipairs({"text","muted","head","good","bad","warn"}) do need(name..role.." on "..on,c[role],c[on]) end end
+            for _,role in ipairs({"price","sold","listed"}) do need(name..role.." on panel",c[role],c.panel) end
+            need(name.."button text",c.onAccent,c.accent);need(name.."picked",c.head,c.soft);need(name.."own bubble",c.text,c.mine);need(name.."input",c.text,c.input)
+        end end
+    end
+    check("everything can be read in every theme and accent",worst>=4.5,where.." "..worst)
+    class="SHAMAN"
+    local function rgb(c) return string.format("%.3f,%.3f,%.3f",c[1],c[2],c[3]) end
+    click("Appearance")
+    local cards,dots={},{}
+    for _,f in ipairs(frames) do if f:IsVisible() then if f.themeKey then cards[f.themeKey]=f elseif f.accentKey then dots[f.accentKey]=f end end end
+    local win=cards.midnight.parent.parent.parent.parent
+    local function press(b) b.script.OnClick(b);step(.2) end
+    local before=rgb(win.fill)
+    press(cards.midnight)
+    check("a theme applies at once and is saved",rgb(win.fill)~=before and rgb(win.fill)==rgb(S.theme.bg) and ThriftyJenkinsDB.settings.theme=="midnight",rgb(win.fill))
+    local label=visible("Row spacing");check("text follows the theme",rgb(_G[label.font].color)==rgb(S.theme.text))
+    press(cards.parchment)
+    check("item colors are adjusted on a light theme",S.contrast({tonumber(S.colorName(100):sub(5,6),16)/255,tonumber(S.colorName(100):sub(7,8),16)/255,tonumber(S.colorName(100):sub(9,10),16)/255},S.theme.panel)>=4.5,S.colorName(100))
+    check("tint reads named colors",not S.tint("|cnIQ3:|Hitem:1|h[x]|h|r"):find("|cn",1,true) and S.tint("|cffffffffx|r")~="|cffffffffx|r")
+    local own=rgb(S.theme.accent);press(dots.class)
+    check("class accent",rgb(S.theme.accent)=="0.000,0.440,0.870" and S.set.accent=="class" and visible("Your class")~=nil,rgb(S.theme.accent))
+    press(dots.theme);check("accent back to the theme",rgb(S.theme.accent)==own)
+    press(cards.ledger);check("and back",rgb(win.fill)==before)
+    S.set.theme="gone";S.repaint();check("an unknown saved theme falls back",S.theme and rgb(S.theme.bg)==before);S.setLook("theme","ledger")
+    -- Opacity: the first of the two steppers.
+    local minus,default
+    for _,f in ipairs(frames) do if f.kind=="Button" and f:IsVisible() then if f.text=="-" and not minus then minus=f elseif f.text=="Default" and not default then default=f end end end
+    press(minus);press(minus);check("window can be see-through",S.set.opacity==90 and win.fill[4]==.9,win.fill[4])
+    for _=1,20 do press(minus) end;check("but never vanishes",S.set.opacity==50,S.set.opacity)
+    press(default);check("solid again",S.set.opacity==100 and win.fill[4]==1)
+    -- Row spacing
+    local function rows(kind) click(kind);click("Deals");local n,h=0,nil;for _,f in ipairs(frames) do if f.cells and f.action and f:IsVisible() then n,h=n+1,f.h end end;click("Settings");return n,h end
+    local real=S.candidates
+    local one=S.candidates()[1];local many={};for i=1,40 do many[i]=one end
+    S.candidates=function() return many end
+    local small,h1=rows("Compact");local wide,h2=rows("Spacious");local usual=rows("Comfortable")
+    check("row spacing changes how many fit",small>usual and usual>wide and h1<h2 and S.set.density=="cozy",small.." "..usual.." "..wide)
+    -- Scrollbar: drag the list to its end.
+    click("Deals")
+    local list,bar
+    for _,f in ipairs(frames) do if f.script.OnMouseDown and f.w==8 and f:IsVisible() then bar=bar or f end end
+    check("a long list has a scrollbar",bar~=nil)
+    rawset(bar,"GetTop",function() return 500 end)
+    local cx,cy=cursorX,cursorY
+    cursorY=495;bar.script.OnMouseDown(bar);cursorY=100;step(.2)
+    many[40]={};for k,v in pairs(one) do many[40][k]=v end;many[40].resale=12340000;S.refresh();step(.2)
+    check("dragging reaches the end",visible("1234g")~=nil)
+    bar.script.OnMouseUp(bar);cursorX,cursorY=cx,cy
+    check("dragging stops",bar.script.OnUpdate==nil)
+    if SHOT then drawPage(SHOT("many")) end
+    S.candidates=real;S.refresh();step(.2)
+    check("a short list has none",not bar:IsVisible())
+    -- Auction house menu
+    local house=visible(S.marketTitle(S.market));local was=S.market
+    house.script.OnClick(house);step(.2)
+    local other=visible(S.marketTitle("us-2-111"));check("menu lists the auction houses",other~=nil and visible(S.marketTitle("us-2-113"))~=nil)
+    if SHOT then drawPage(SHOT("menu")) end
+    other.script.OnClick(other);step(.2)
+    check("picking one switches and closes the menu",S.market=="us-2-111" and S.db.market[S.me]=="us-2-111" and visible(S.marketTitle("us-2-113"))==nil,S.market)
+    S.useMarket(was);step(.2)
+    -- From an empty list to the limits
+    S.set.minROI=500;S.rerank();step(.2);check("empty list explains itself",visible("Nothing matches your limits")~=nil)
+    if SHOT then drawPage(SHOT("empty")) end
+    click("Open limits");check("and leads to the limits",visible("What counts as a good deal")~=nil and visible("0 deals shown")~=nil)
+    S.set.minROI=S.defaults.minROI;S.rerank();step(.2)
+    -- Clearing asks twice
+    local blocked=S.db.blocked;S.db.blocked={x="X"}
+    click("General");click("Clear do-not-contact list (1)");check("clearing asks first",S.db.blocked.x~=nil and visible("Click again to clear 1")~=nil)
+    step(6);check("and forgets after a while",visible("Click again")==nil)
+    click("Clear do-not-contact list");click("Click again");check("second click clears",next(S.db.blocked)==nil)
+    S.db.blocked=blocked;S.refresh();step(.2)
+    if SHOT then
+        for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name);drawPage(SHOT("settings-"..name:gsub(" ","-"):lower())) end
+        click("Appearance")
+        for _,t in ipairs({"parchment","stormwind","daylight","contrast"}) do S.setLook("theme",t);step(.2);drawPage(SHOT("appearance-"..t)) end
+        S.setLook("theme","ledger");step(.2)
+    end
+    -- Hovering must work on every page.
+    for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name)
+        for i=1,#frames do local f=frames[i];if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f);if f.script.OnLeave then f.script.OnLeave(f) end end end end
+end
+-- On-screen button
+do
+    click("General")
+    local b,box
+    for _,f in ipairs(frames) do
+        if f.kind=="Button" and f.parent==UIParent and f.script.OnDragStart then b=f end
+        if f.settingKey=="launcher" then box=f end
+    end
+    check("on-screen button shown by default",b and b:IsVisible() and box and box.checked==true)
+    local function tick(v) box.checked=v;box.script.OnClick(box);step(.2) end
+    tick(false);check("button can be hidden",not b:IsVisible() and ThriftyJenkinsDB.settings.launcher==false and box.checked==false)
+    tick(true);check("button can be shown again",b:IsVisible() and S.set.launcher==true)
+    local settings=box.parent.parent.parent
+    local function open() return settings.parent:IsShown() end
+    b.script.OnClick(b);step(.2);check("button closes the window",not open() and b:IsVisible())
+    b.script.OnClick(b);step(.2);check("button opens Chats",open() and not settings:IsShown() and visible("Search name or item")~=nil)
+    b.script.OnEnter(b);b.script.OnDragStart(b);b.point={"TOPLEFT",UIParent,"BOTTOMLEFT",321,456}
+    b.script.OnDragStop(b);b.script.OnClick(b);step(.2)
+    local at=S.db.launcherAt
+    check("dragging saves the place and does not click",open() and at and at.x==321 and at.y==456)
+    b.script.OnLeave(b)
+    -- A new login puts the button back where it was dropped. Only the interface is loaded again, as the other files hook the client.
+    local n,fonts=#frames,{}
+    for k,v in pairs(_G) do if type(v)=="table" and rawget(v,"kind")=="Font" then fonts[k]=v end end
+    local again={db=S.db,set=S.set,defaults=S.defaults,on=function(_,fn) fn() end,onTick=function() end,refresh=function() end}
+    for _,file in ipairs({"Theme","Widgets","UI"}) do assert(loadstring(READ(ROOT.."/"..file..".lua")))("ThriftyJenkins",again) end
+    for i=n+1,#frames do local f=frames[i];if f.kind=="Button" and f.parent==UIParent then again=f end end
+    for k,v in pairs(fonts) do _G[k]=v end
+    check("place is restored",again and again.point[4]==321 and again.point[5]==456)
+    again:Hide();GameTooltip:Show()
+    click("Settings")
+end
+-- Window size
+do
+    click("Appearance")
+    local win,plus,minus,default,box -- the last ones are for the size, after those for the opacity
+    for _,f in ipairs(frames) do
+        if f.kind=="Button" and f:IsVisible() then
+            if f.text=="+" then plus=f elseif f.text=="-" then minus=f elseif f.text=="Default" then default=f end
+        elseif f.kind=="EditBox" and f:IsVisible() and f.text=="100%" then box=f end
+    end
+    win=plus.parent.parent.parent.parent
+    local function press(b) b.script.OnClick(b);step(.2) end
+    local function enter(str) box.focus=true;box:SetText(str);box.script.OnTextChanged(box,true) end
+    local function spot() return (win:GetLeft()+676)*win:GetScale(),(win:GetTop()-522)*win:GetScale() end
+    local place=win.point
+    UIParent.w,UIParent.h=1920,1080
+    local x,y=spot()
+    press(plus);check("size up",S.set.scale==105 and win:GetScale()==1.05 and box.text=="105%",box.text)
+    press(plus);press(minus);press(minus);press(minus);check("size down",S.set.scale==95 and win:GetScale()==.95,S.set.scale)
+    local x2,y2=spot();check("size buttons stay under the cursor",math.abs(x-x2)<.01 and math.abs(y-y2)<.01,x2..","..y2)
+    enter("123 %");box:ClearFocus();step(.2);check("typed size",S.set.scale==123 and box.text=="123%",box.text)
+    press(plus);check("step from an odd size",S.set.scale==125,S.set.scale)
+    enter("80");press(minus);check("typed size counts before a step",S.set.scale==75,S.set.scale)
+    enter("abc");box:ClearFocus();step(.2);check("bad size goes back",S.set.scale==75 and box.text=="75%",box.text)
+    enter("1");box:ClearFocus();step(.2);press(minus);check("smallest size",S.set.scale==50,S.set.scale)
+    enter("999");box:ClearFocus();step(.2);check("largest size fits the screen",S.set.scale==180 and win.h*win:GetScale()<=1080 and win.w*win:GetScale()<=1920,S.set.scale)
+    press(plus);check("no larger than fits",S.set.scale==180,S.set.scale)
+    UIParent.w,UIParent.h=1000,700;S.refresh();step(.2)
+    check("smaller screen shrinks the window, not the setting",win:GetScale()==1.04 and S.set.scale==180,win:GetScale())
+    press(default);check("default size",S.set.scale==100 and win:GetScale()==1 and box.text=="100%",box.text)
+    win.point=place
+end
+S.nextMarket();step(.2);check("market switch saved",S.market=="us-2-111" and S.db.market[S.me]=="us-2-111")
+
+-- Hover graph ---------------------------------------------------------------------------
+do
+    S.nextMarket();S.nextMarket();step(.2);click("Deals")
+    local a,s=S.series(100)
+    check("graph has 168 hours",a and a[24]==nil and a[25]==1000000 and a[168]==1000000 and a[65]==1100000 and s[100]==nil and s[101]==0 and s[121]==3)
+    check("graph finds the whole id",S.series(1001)==nil or S.series(1001)[1]==5)
+    check("no graph for an unknown item",S.series(1)==nil and S.series(10)==nil)
+    local row
+    for _,f in ipairs(frames) do if f.entry and f.entry.id==100 and f:IsVisible() and f.script.OnEnter then row=f;break end end
+    row.script.OnEnter(row);step(.2)
+    check("row hover shows the graph",visible("Hourly est. sale price")~=nil and visible("7 days    •    12 est. sold in 4 intervals")~=nil)
+    -- 3 units for 300g, 5 for 600g, 2 for 220g, 2 for 240g. Only the last 48 hours count: 1060g over 9.
+    check("sale average of 48 hours",visible("EST. SALE AVG · 48H")~=nil and visible("117g 77s")~=nil)
+    check("graph axis",visible("120g")~=nil and visible("100g")~=nil and visible("Listed 28|r\n|cff62c6b1Sold 5")~=nil)
+    check("newest sale is said",visible("US PVP ALLIANCE   •   Latest hour avg.: 120g each")~=nil)
+    local graph=visible("Hourly est. sale price").parent
+    check("graph has the original size",graph.w==532 and graph.h==344)
+    local lines=0;for _,f in ipairs(frames) do if f.kind=="Line" and f:IsVisible() then lines=lines+1 end end
+    -- 68 hours of listings, 4 sale prices of which 3 are connected, 4 sales bars.
+    check("unknown hours leave gaps",lines==68+4+2+4,lines)
+    if DUMP_GRAPH then drawPage(DUMP_GRAPH) end
+    if SHOT then S.keepChart=SHOT("graph");drawPage(S.keepChart) end
+    row.script.OnLeave(row)
+    -- Market page
+    do
+        local d=S.data[S.market]
+        local h1,h2=d.stamp-13*3600,d.stamp-2*3600
+        check("no item page yet",S.itemPage(100)==nil)
+        row.script.OnEnter(row.action);check("Market button shows the graph too",graph:IsVisible());row.script.OnLeave(row.action)
+        local before=S.offer
+        local function open() row.action.script.OnClick(row.action);step(.2) end
+        open()
+        check("Market opens the page",visible("Market snapshot")~=nil and S.offer==before)
+        check("hourly averages without an item page",visible("Hourly averages")~=nil and visible("not downloaded yet")~=nil and visible("4 rows  /  Page 1 of 1")~=nil)
+        click("Listings");check("two asks without an item page",visible("Top asks only")~=nil and visible("2 rows")~=nil and visible("110g")~=nil)
+        click("Close");check("page closes",visible("Market snapshot")==nil)
+        local list,trades={},{}
+        local sold_
+        for i=1,17 do list[#list+1]=(1000000+i*10000)..","..i end
+        trades={h2..",1230000,1",h2..",1170000,2",h1..",1200000,2",(d.stamp-8*86400)..",990000,1"}
+        d.book="\n1100|"..d.stamp.."|0|5,5|\n100|"..d.stamp.."|3|"..table.concat(list,",").."|"..table.concat(trades,",").."\n101|"..d.stamp.."|0||\n"
+        local asks,sales,averaged,page=S.marketRows(100)
+        check("listings with a running total",#asks==17 and asks[17][2]==17 and asks[17][3]==153 and page.more==3,#asks)
+        check("sales of the last week, newest first",#sales==3 and not averaged and sales[1][1]=="123g" and sales[3][1]=="120g",#sales)
+        asks,sales,averaged,page=S.marketRows(101)
+        check("empty item page falls back",#asks==2 and asks[1][2]=="--" and #sales==0 and page==nil,#asks)
+        open()
+        check("sales shown first",visible("Estimated sales")~=nil and visible("123g")~=nil and visible("Hover over the sales bars")~=nil)
+        if DUMP_MARKET then drawPage(DUMP_MARKET) end
+        if SHOT then drawPage(SHOT(sold_ and "market-listings" or "market"));sold_=true end
+        local bars={}
+        for _,f in ipairs(frames) do if f.hour and f:IsVisible() then bars[#bars+1]=f end end
+        check("every sales bar can be hovered",#bars==4,#bars)
+        GameTooltip.lines={};bars[#bars].script.OnEnter(bars[#bars])
+        check("bar explains the hour",table.concat(GameTooltip.lines,"\n"):find("Estimated sold: 2 units.*Lowest ask")~=nil,table.concat(GameTooltip.lines," / "))
+        bars[#bars].script.OnLeave(bars[#bars])
+        click("Listings");check("first page of listings",visible("17 rows  /  Page 1 of 2")~=nil and visible("101g")~=nil and visible("3 higher prices")~=nil)
+        if DUMP_MARKET then drawPage(DUMP_MARKET) end
+        if SHOT then drawPage(SHOT(sold_ and "market-listings" or "market"));sold_=true end
+        click("Next");check("second page",visible("Page 2 of 2")~=nil and visible("117g")~=nil and visible("Next").enabled==false)
+        click("Previous");check("back to the first",visible("Page 1 of 2")~=nil)
+        click("Chats");click("Deals");
+        click("Close");d.book=nil;GameTooltip:Show()
+    end
+    row.script.OnEnter(row)
+    S.rebindChart(row,101,"Swift Boots");check("scrolling changes the graph",visible("Min buyout · 24h")~=nil and visible("7-day sales history not loaded")~=nil and visible("50g")~=nil)
+    row.script.OnLeave(row);check("graph hides on leave",not graph:IsVisible())
+    row.script.OnEnter(row);row.script.OnHide(row);check("graph hides with its row",not graph:IsVisible())
+    S.set.hoverChart=false;row.script.OnEnter(row);check("graph can be turned off",not graph:IsVisible());S.set.hoverChart=true
+    -- Item tooltips count only at the auction house.
+    local tip=GameTooltip
+    rawset(tip,"GetItem",function() return "x",itemLink(100) end);rawset(tip,"GetOwner",function() end)
+    S.atAH=false;tip.script.OnTooltipSetItem(tip);check("no graph away from the auction house",not graph:IsVisible())
+    S.atAH=true
+    for _,r in ipairs({{100,300,200,150},{780,300,200,150},{0,300,1000,150},{0,0,1000,700}}) do
+        tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.2)
+        local p=graph.point
+        check("tooltip graph on screen",graph:IsVisible() and p[4]>=0 and (p[4]+graph.w)*graph:GetScale()<=1000 and p[5]>=0 and (p[5]+graph.h)*graph:GetScale()<=700,p[4]..","..p[5])
+        if r[3]==200 then check("graph beside the tooltip",p[4]*graph:GetScale()>=r[1]+r[3] or (p[4]+graph.w)*graph:GetScale()<=r[1],p[4]) end
+    end
+    for _,size in ipairs({60,104}) do
+        S.set.scale=size
+        for _,r in ipairs({{100,300,200,150},{780,300,200,150},{0,300,1000,150}}) do
+            tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.2)
+            local p,k=graph.point,graph:GetScale()
+            local x,y,w,h=p[4]*k,p[5]*k,graph.w*k,graph.h*k
+            check("sized graph on screen",k<=size/100 and x>=0 and x+w<=1000.01 and y>=0 and y+h<=700.01,x..","..y)
+            if r[3]==200 then check("sized graph beside the tooltip",x>=r[1]+r[3] or x+w<=r[1],x) end
+        end
+    end
+    S.set.scale=100;S.refresh();step(.2)
+    tip.script.OnTooltipCleared(tip);check("graph hides with the tooltip",not graph:IsVisible())
+    rawset(tip,"GetItem",function() return "x","|Hitem:555|h" end);tip.script.OnTooltipSetItem(tip);check("no empty graph on tooltips",not graph:IsVisible())
+    S.atAH=false
+    local d=S.data[S.market];local keep=d.chart;d.chart=nil;S.series(1)
+    row.script.OnEnter(row);check("missing history explained",visible("No price history for this item yet")~=nil);row.script.OnLeave(row);d.chart=keep;S.series(1)
+    click("Settings");click("General");check("graph setting",visible("Show the 7 day graph")~=nil)
+    S.nextMarket();step(.2)
+end
+
+-- Seller names that arrive late, and sorting -----------------------------------------
+S.nextMarket();S.nextMarket();step(.2);check("back on the first market",S.market=="us-2-110",S.market)
+fire("AUCTION_HOUSE_SHOW");step(.3);click("Deals")
+browse.results={{itemKey={itemID=100,itemLevel=0,itemSuffix=0}}}
+local function find() S.findSellers(S.items[100],850000);step(.2);deliver();deliver() end
+local searches,realSearch=0,C_AuctionHouse.SendSearchQuery
+C_AuctionHouse.SendSearchQuery=function(...) searches=searches+1;return realSearch(...) end
+books[100]={listing(1,100,1000000,""),listing(2,100,1100000,"Early")};find()
+check("blank name is not final",S.offer.busy==true)
+books[100][1]=listing(1,100,1000000,"Late");fire("ITEM_SEARCH_RESULTS_UPDATED",{itemID=100,itemLevel=0,itemSuffix=0});step(.2)
+check("late name by event",S.offer.found and #S.offer.rows==2 and S.offer.rows[1].seller=="Late" and S.offer.hidden==0,S.offer.status)
+books[100]={listing(1,100,1000000,nil)};find();books[100][1]=listing(1,100,1000000,"Quiet");step(1)
+check("late name without an event",S.offer.found and S.offer.rows[1].seller=="Quiet")
+books[100]={listing(1,100,1000000,nil)};searches=0;find();step(3);books[100][1]=listing(1,100,1000000,"Second");deliver();step(.2)
+check("asks a second time",searches==2 and S.offer.found and S.offer.rows[1].seller=="Second",searches)
+books[100]={listing(1,100,1000000,nil)};searches=0;find();for _=1,40 do step(.2);deliver() end
+check("gives up on a name that never comes",searches==2 and S.offer.found and S.offer.hidden==1 and visible("Click the item to try again")~=nil,S.offer.status)
+local locked={};issecretvalue=function(v) return v==locked end
+books[100]={listing(1,100,1000000,nil)};books[100][1].owners=locked;find();step(.2)
+check("protected name is reported at once",S.offer.found and visible("does not let addons read")~=nil,S.offer.status)
+issecretvalue=nil
+
+books[100]={listing(1,100,1000000,"Bob"),listing(2,100,1100000,"Annie"),listing(3,100,1200000,"Zed")};find()
+S.db.contacts={};S.setOffer(850000);step(.2)
+local function top(first,...) -- which of these labels is drawn highest
+    local best,at
+    for _,name in ipairs({first,...}) do
+        for _,f in ipairs(frames) do
+            if f.kind=="FontString" and f.parent.entry and f:IsVisible() and strip(f.text)==name then
+                local y=f.parent.point[3]
+                if not at or y>at then best,at=name,y end
+            end
+        end
+    end
+    return best
+end
+check("sellers start cheapest first",top("Bob","Annie","Zed")=="Bob")
+click("Seller");check("sort by seller",top("Bob","Annie","Zed")=="Annie",top("Bob","Annie","Zed"))
+click("Seller");check("reverse",top("Bob","Annie","Zed")=="Zed")
+click("Seller");check("third click restores",top("Bob","Annie","Zed")=="Bob")
+click("Asks");check("numbers start high",top("Bob","Annie","Zed")=="Zed")
+check("whisper order unchanged",S.offer.rows[1].seller=="Bob")
+click("Asks");click("Asks")
+check("3D low shown",visible("98g")~=nil);check("7D low shown",visible("91g")~=nil);check("7D avg shown",visible("108g")~=nil)
+check("old price files still load",S.items[101].low3==nil and S.items[101].hours==0)
+local dealA,dealB="Libram of Focus","Swift Boots of the Bear"
+S.watchCatalog[101]="armor/g--";S.set.gearGreen=true
+S.db.variants={};S.set.minProfit=1;S.set.minROI=1;S.rerank();step(.2)
+check("two deals to sort",#S.candidates()==2,#S.candidates())
+click("Item");check("deals by name",top(dealA,dealB)==dealA);click("Item");check("deals by name reversed",top(dealA,dealB)==dealB)
+click("Lowest ask");check("deals by ask",top(dealA,dealB)==dealA);click("Lowest ask");check("deals by ask reversed",top(dealA,dealB)==dealB)
+click("7D low");check("known low first",top(dealA,dealB)==dealA);click("7D low");check("unknown stays last",top(dealA,dealB)==dealA)
+click("7D low")
+do
+    local real=S.db.log[S.me]
+    local function sold(id,name,qty,net,cost) return {kind="sold",id=id,name=name,qty=qty,net=net,cost=cost,cut=0,at=S.now(),bought=cost and S.now()} end
+    S.db.log[S.me]={};S.historyChanged();step(.2)
+    local n,average=S.record(100,names[100]);check("no sales yet",n==0 and average==nil,n)
+    S.db.log[S.me]={sold(100,names[100],1,900000,800000),sold(100,names[100],3,3000000,2300000),sold(nil,names[100],2,5000000),
+        sold(101,names[101],1,100000,150000),{kind="expired",id=100,name=names[100],qty=1,loss=500,at=S.now()}}
+    S.historyChanged();step(.2)
+    n,average=S.record(100,names[100])
+    check("own sales counted per copy, average only where the cost is known",n==6 and average==200000,average)
+    check("own sales shown",visible("6x  "..S.ink("good","+20g"))~=nil and visible("1x  "..S.ink("bad","-5g"))~=nil)
+    click("Your sales");check("best average first",top(dealA,dealB)==dealA);click("Your sales");check("worst average first",top(dealA,dealB)==dealB);click("Your sales")
+    if DUMP_DEALS then drawPage(DUMP_DEALS) end
+    if SHOT then local o=S.offer;S.offer=nil;S.refresh();step(.2);drawPage(SHOT("guide"));S.offer=o;S.refresh();step(.2)
+        drawPage(SHOT("deals"));S.setLook("theme","midnight");step(.2);drawPage(SHOT("deals-midnight"));S.setLook("theme","parchment");step(.2);drawPage(SHOT("deals-parchment"));S.setLook("theme","ledger");step(.2) end
+    table.insert(S.db.log[S.me],1,sold(nil,"Something Else",1,5));S.db.log[S.me][5]=sold(nil,names[101],4,5)
+    S.historyChanged();step(.2)
+    n,average=S.record(101,names[101]);check("sales without a purchase have no average",n==4 and average==nil,n)
+    check("and still show the count",visible("4x")~=nil)
+    S.db.log[S.me]=real;S.historyChanged();step(.2)
+end
+-- Checked items in bulk -----------------------------------------------------------
+do
+    local realResults=C_AuctionHouse.GetBrowseResults
+    C_AuctionHouse.GetBrowseResults=function()
+        local id=browse.last==names[101] and 101 or 100
+        return {{itemKey={itemID=id,itemLevel=0,itemSuffix=0}}}
+    end
+    local function run(n) for _=1,n or 150 do step(.2);deliver() end end
+    local function boxes() -- the check-all box, then one per visible row
+        local all,rows=nil,{}
+        for _,f in ipairs(frames) do if f.kind=="CheckButton" and f:IsVisible() then if f.parent.entry then if f.parent.entry.item then rows[f.parent.entry.id]=f end else all=f end end end
+        return all,rows
+    end
+    local function press(b) if b.enabled then b.checked=not b.checked;b.script.OnClick(b);step(.2) end end
+    local function reset() S.db.contacts,S.db.variants,S.live,S.offer={},{},{},nil;S.rerank();step(.2) end
+    local function to(name,from) local n=0;for i=from+1,#chat do if chat[i].to==name then n=n+1 end end return n end
+    books[100]={listing(1,100,1000000,"Una"),listing(2,100,1100000,"Vic")}
+    books[101]={listing(3,101,500000,"Una"),listing(4,101,600000,"Wes"),listing(5,101,600000,"Off")}
+    offline.Off=true
+    reset()
+    local all,row=boxes()
+    check("bulk needs a check",visible("Whisper checked items").enabled==false)
+    press(row[100]);check("one item checked",S.checked[100] and not S.checked[101] and not all.checked and visible("Whisper checked items (1)")~=nil)
+    check("checking does not open the item",S.offer==nil)
+    press(all);check("check all",all.checked and row[100].checked and row[101].checked and visible("Whisper checked items (2)")~=nil)
+    press(all);check("uncheck all",not all.checked and not row[100].checked and next(S.checked)==nil)
+    press(all)
+    local n=#chat
+    click("Whisper checked items")
+    check("bulk locks the list",S.bulk~=nil and not all.enabled and not row[100].enabled)
+    S.findSellers(S.items[100],1);check("clicking a deal does not interrupt",S.offer==nil or S.offer.amount~=1)
+    run()
+    check("every seller of both items once",#chat==n+3 and to("Una",n)==1 and to("Vic",n)==1 and to("Wes",n)==1,#chat-n)
+    local spaced=true;for i=n+2,#chat do if chat[i].at-chat[i-1].at<1.9 then spaced=false end end
+    check("bulk is spaced out",spaced)
+    check("done items are unchecked",not S.bulk and next(S.checked)==nil and row[100].enabled)
+    check("bulk result shown",visible("Sent 4 offers for 2 items.")~=nil,S.bulkNote)
+    -- Same sellers again: nothing to send.
+    press(all);n=#chat;click("Whisper checked items");run()
+    check("cooldown holds in bulk",to("Una",n)+to("Vic",n)+to("Wes",n)==0)
+    -- An offline seller of two items is tried once per run.
+    reset();books[100][2]=listing(2,100,1100000,"Off");press(all)
+    local tries,realSend=0,C_ChatInfo.SendChatMessage
+    C_ChatInfo.SendChatMessage=function(text,kind,x,who) if who=="Off" then tries=tries+1 end return realSend(text,kind,x,who) end
+    click("Whisper checked items");run();C_ChatInfo.SendChatMessage=realSend
+    check("offline seller tried once",tries==1,tries)
+    offline.Off=nil
+    -- Live prices: never above the shown offer, and bad deals are skipped.
+    books[100]={listing(1,100,1050000,"Una"),listing(2,100,1100000,"Vic")};books[101]={listing(3,101,590000,"Wes"),listing(4,101,591000,"Yan")}
+    reset();press(all)
+    local shown={};for _,x in ipairs(S.candidates()) do shown[x.id]=x.offer end
+    click("Whisper checked items");if SHOT then run(12);drawPage(SHOT("bulk")) end;run()
+    check("never above the shown offer",S.thread("Una").offer<=shown[100] and S.thread("Wes").offer<=shown[101],S.thread("Una").offer)
+    reset();S.checkItem(100);step(.2)
+    books[100]={listing(1,100,3000000,"Una"),listing(2,100,3000000,"Vic")};n=#chat
+    click("Whisper checked items");run()
+    check("bad live price is skipped",#chat==n and visible("Skipped 1")~=nil and not S.checked[100],S.bulkNote)
+    -- The open item keeps its typed price and skipped sellers.
+    books[100]={listing(1,100,1000000,"Una"),listing(2,100,1100000,"Vic")}
+    reset();S.findSellers(S.items[100],1);run(10);S.setOffer(700000);S.toggleSeller(S.offer.rows[1]);S.checkItem(100);step(.2);n=#chat
+    click("Whisper checked items");run()
+    check("typed price and skipped seller kept",#chat==n+1 and chat[#chat].to=="Vic" and S.thread("Vic").offer==700000,#chat-n)
+    -- Stopping, a refused whisper and a closed auction house keep the rest checked.
+    reset();press(all);n=#chat;click("Whisper checked items");for _=1,30 do if #chat==n then step(.2);deliver() end end
+    click("Stop");run(40)
+    check("stop ends the run",#chat==n+1 and not S.bulk and not S.sending and #S.checkedItems()==2,#chat-n)
+    reset();n=#chat;C_ChatInfo.SendChatMessage=function() error("no") end
+    click("Whisper checked items");run(40);C_ChatInfo.SendChatMessage=realSend
+    check("refused whisper ends the run",not S.bulk and visible("WoW refused the whisper")~=nil and #S.checkedItems()==2,S.bulkNote)
+    reset();click("Whisper checked items");fire("AUCTION_HOUSE_CLOSED");run(20)
+    check("closing the auction house ends the run",not S.bulk and visible("The auction house closed.")~=nil and #S.checkedItems()==2,S.bulkNote)
+    n=#chat;click("Whisper checked items");check("bulk needs the auction house",not S.bulk and #chat==n and visible("Open the auction house to find sellers")~=nil)
+    fire("AUCTION_HOUSE_SHOW");click("Deals");step(.2)
+    click("Whisper checked items");S.setMarket(S.market);run(10)
+    check("changing market ends the run",not S.bulk and not S.sending and next(S.checked)==nil)
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+    C_AuctionHouse.GetBrowseResults=realResults
+end
+S.set.minProfit,S.set.minROI=S.defaults.minProfit,S.defaults.minROI
+
+-- Live snapshot from the service, if there is one -----------------------------------
+if SNAPSHOT then
+    local d={data={}}
+    assert(loadstring(SNAPSHOT))("x",d)
+    for k,v in pairs(d.data) do
+        S.data[k]=v;v.stamp=server-60;gold=50000000
+        S.setMarket(k)
+        local t=os.clock();local list=S.candidates();t=os.clock()-t
+        local rows=0;for _ in pairs(S.items) do rows=rows+1 end
+        check("live rows decode",rows>1000,rows);check("live candidates",#list>5,#list);check("ranking is quick",t<.25,t)
+        for _,x in ipairs(list) do if x.offer>=x.ask or x.profit<S.set.minProfit or x.offer>x.max then check("live candidate sane",false,x.id) end end
+        REPORT(string.format("live %s: %d items, %d candidates, ranked in %.0f ms",k,rows,#list,t*1000))
+        for i=1,math.min(8,#list) do local x=list[i];REPORT(string.format("  %-34s ask %-10s offer %-10s profit %-9s sold/day %d",x.item.name,S.money(x.ask),S.money(x.offer),S.money(x.profit),x.item.sold)) end
+    end
+end
+REPORT(passed.." passed, "..failed.." failed")
+return failed

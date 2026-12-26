@@ -1,0 +1,48 @@
+## Interface: 16001
+## Title: Thrifty Jenkins
+## Notes: Find flips, whisper every seller an offer, manage the replies, relist what you bought.
+## Version: 1.0.0
+## SavedVariables: ThriftyJenkinsDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## AddonCompartmentFunc: ThriftyJenkins_Toggle
+
+Core.lua
+Theme.lua
+Widgets.lua
+Data\eu-2-110.lua
+Data\eu-2-111.lua
+Data\eu-2-113.lua
+Data\eu-2-114.lua
+Data\eu-2-116.lua
+Data\eu-2-117.lua
+Data\eu-2-119.lua
+Data\eu-2-120.lua
+Data\eu-2-121.lua
+Data\eu-2-123.lua
+Data\eu-2-124.lua
+Data\eu-2-125.lua
+Data\us-2-110.lua
+Data\us-2-111.lua
+Data\us-2-113.lua
+Data\us-2-114.lua
+Data\us-2-116.lua
+Data\us-2-117.lua
+Data\us-2-119.lua
+Data\us-2-120.lua
+Data\us-2-121.lua
+Data\us-2-123.lua
+Data\us-2-124.lua
+Data\us-2-125.lua
+Catalog.lua
+Market.lua
+Chart.lua
+AH.lua
+Chats.lua
+Offers.lua
+Stock.lua
+History.lua
+UI.lua
+Settings.lua
+MarketPage.lua
+Messenger.lua
+HistoryPage.lua

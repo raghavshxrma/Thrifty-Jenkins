@@ -1,0 +1,425 @@
+-- Messenger: the Chats page. Conversation list, chat bubbles, deal card and reply box.
+local _,S=...
+local ui=S.ui
+local text,para,panel,button,hint,color=ui.text,ui.para,ui.panel,ui.button,ui.hint,ui.color
+local LEFT,RIGHT,WIDE=10,280,ui.W-290     -- left pane x, right pane x and width
+local VIEW,BUBBLE=280,380                 -- message area height, widest bubble text
+-- Item links read as plain names in one-line previews.
+local function flat(s) return (s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]*:",""):gsub("|r",""):gsub("|H.-|h(.-)|h","%1")) end
+local function when(at)
+    local age=S.now()-at
+    if age<60 then return "now" end
+    if date("%Y%j",at)==date("%Y%j",S.now()) then return S.clock(at) end
+    return age<6*86400 and date("%a",at) or date("%b %d",at)
+end
+local function lastLine(t)
+    local o=t.outbox and t.outbox[#t.outbox]
+    local m=t.msgs[#t.msgs]
+    if o and (not m or o.at>=m.at) then return o.failed and color("bad",o.failed) or "Sending: "..flat(o.text) end
+    return m and (m.me and "You: " or "")..flat(m.text) or ""
+end
+local function placeText(t)
+    local place,busy=S.place(t)
+    if busy then return color("muted","Looking up location...") end
+    if not place then return color("muted","Click to find location") end
+    local age=S.now()-place.at
+    return (place.area and color("text",place.area) or color("muted","Not found, may be offline"))
+        ..(age>=60 and color("muted","  "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago") or "")
+end
+local function waiting(t) return t.unread or t.state=="replied" or t.state=="agreed" end
+-- Label, width, test. Closed chats leave the first list once read, but a search there still finds them.
+local filters={
+    {"All",38,function(t,query) return t.state~="closed" or t.unread or query~="" end},
+    {"Unread",58,function(t) return t.unread end},
+    {"Open deals",78,function(t) return t.state=="replied" or t.state=="agreed" end},
+    {"Closed",60,function(t) return t.state=="closed" end},
+}
+
+function S.buildMessenger(p)
+    local current,problem,filter,query,offset=nil,nil,1,"",0
+    local drafts=setmetatable({},{__mode="k"})
+    local function pick(t) current=t;t.unread=nil;problem=nil;S.locate(t);S.refresh() end
+    S.showThread=pick
+    local function act(fn)
+        if not current or not fn then return end
+        local ok,why=fn()
+        problem=not ok and why or nil
+        S.locate(current)
+        S.refresh()
+    end
+
+    -- Closes without a message. If it was the open chat, the next one in the list takes its place.
+    local shown
+    local function finish(t)
+        if t==current then
+            local after
+            for i,x in ipairs(shown) do if x==t then after=shown[i+1] or shown[i-1];break end end
+            S.close(t,true)
+            current,problem=after,nil
+            if after then S.locate(after) end
+        else S.close(t,true) end
+    end
+
+    -- Conversation list -----------------------------------------------------
+    local side=panel(p,1,0,268,ui.PAGE-1,"side",false)
+    ui.rect(side,267,0,1,ui.PAGE-1,"line")
+    local search=ui.edit(side,LEFT,-10,247,function() end)
+    local searchHint=text(search,8,-7,200,"Search name or item","faint")
+    search:SetScript("OnTextChanged",function(self) query=self:GetText():lower();searchHint:SetShown(query=="");S.refresh() end)
+    search:SetScript("OnEscapePressed",function(self) self:SetText("");self:ClearFocus() end)
+    local tabs=ui.segments(side,LEFT,-40,filters,function(i) filter,offset=i,0;S.refresh() end,22)
+    local area=CreateFrame("Frame",nil,side)
+    area:SetPoint("TOPLEFT",0,-70);area:SetSize(267,424);area:EnableMouseWheel(true)
+    local bar=ui.scrollbar(side,258,-72,418,function(to) offset=math.floor(to+.5);S.refresh() end)
+    local rows={}
+    shown={}
+    area:SetScript("OnMouseWheel",function(_,d) offset=offset-d;S.refresh() end)
+    for i=1,8 do
+        local r=CreateFrame("Button",nil,area)
+        r:SetPoint("TOPLEFT",0,-(i-1)*53);r:SetSize(257,52)
+        r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints()
+        r.mark=ui.rect(r,0,0,3,52,"accent")
+        local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.06)
+        r.icon=ui.icon(r,11,-10,30)
+        r.name=text(r,50,-6,120,"","text","M")
+        r.time=text(r,170,-8,56,"","muted",nil,"RIGHT")
+        r.item=text(r,50,-22,176,"")
+        r.last=text(r,50,-36,176,"","muted")
+        r.badge=panel(r,230,-29,22,16,"accent",false)
+        r.badge.n=text(r.badge,0,-3,22,"","onAccent",nil,"CENTER")
+        r.close=button(r,232,-4,20,"x",function() if r.thread then finish(r.thread) end end,"ghost",20)
+        hint(r.close,"Close chat",function() return {"Moves it to Closed without sending anything. A new reply brings it back."} end)
+        r:SetScript("OnClick",function() if r.thread then pick(r.thread) end end)
+        S.bindChart(r,function() if r.thread then return r.thread.id,r.thread.name end end)
+        rows[i]=r
+    end
+    -- Only there while there is something to tidy up.
+    local sweep=button(side,LEFT,-498,247,"",function()
+        S.closeOld()
+        if current and current.state=="closed" then current,problem=nil,nil end
+    end,nil,22)
+    hint(sweep,"Close old chats",function() return {"Closes every chat with no activity for 24 hours, without sending anything.",
+        "Unread replies and agreed deals stay open."} end)
+    local noneLeft=para(area,16,-20,230,30,"","muted",nil,"CENTER")
+
+    -- Conversation ------------------------------------------------------------
+    local none=ui.empty(p,RIGHT+40,-200,WIDE-80)
+    local body=CreateFrame("Frame",nil,p);body:SetPoint("TOPLEFT",0,0);body:SetSize(ui.W,ui.PAGE)
+    local name=text(body,RIGHT,-9,380,"","text","L")
+    local state=text(body,RIGHT,-31,60)
+    local where=CreateFrame("Button",nil,body)
+    where:SetPoint("TOPLEFT",RIGHT+62,-27);where:SetSize(300,18)
+    where.t=text(where,0,-4,300)
+    where:SetScript("OnClick",function() if current then S.locate(current,true) end end)
+    hint(where,"Location",function() return {"Where this player was when last looked up. Updates when you open the chat or send a message.",
+        "Click to look again. WoW allows one lookup every few seconds."} end)
+    local invite=button(body,ui.W-248,-12,70,"Invite",function() if current then (C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit)(current.seller) end end)
+    hint(invite,"Invite to group",function() return {"Makes it easier to meet up and trade."} end)
+    local done=button(body,ui.W-172,-12,86,"Close chat",function()
+        if not current then return end
+        if current.state=="closed" then S.reopen(current) else finish(current) end
+    end)
+    hint(done,function() return current and current.state=="closed" and "Reopen" or "Close chat" end,function()
+        return {current and current.state=="closed" and "Moves it back to your open chats." or "Moves it to Closed without sending anything. A new reply brings it back."}
+    end)
+    local block=button(body,ui.W-80,-12,70,"",function()
+        if not current then return end
+        if S.db.blocked[current.key] then S.db.blocked[current.key]=nil;S.refresh() else S.block(current) end
+    end)
+    hint(block,"Do not contact",function() return {"Blocked sellers never get another offer from you."} end)
+
+    -- The deal at a glance
+    local card=panel(body,RIGHT,-52,WIDE,50)
+    local cardIcon=ui.icon(card,10,-10,30)
+    local cardItem=para(card,50,-12,172,28,"")
+    local prices={}
+    for i,c in ipairs({{"Their listing","What they ask on the auction house."},
+        {"7D avg","Average of the lowest ask in each hour of the last 7 days. Gray means fewer days are known so far."},
+        {"Your offer","The last price you offered or agreed to."},{"Your limit","The most to pay and still meet your minimum profit and return."},
+        {"Profit","What you make at your offer, after the 5% cut."}}) do
+        prices[i]=ui.stat(card,236+(i-1)*86,-9,84,c[1],c[2])
+    end
+
+    -- Messages. Frames are reused, and rebuilt only when something changed.
+    local scroll=CreateFrame("ScrollFrame",nil,body)
+    scroll:SetPoint("TOPLEFT",RIGHT,-106);scroll:SetSize(WIDE,VIEW);scroll:EnableMouseWheel(true)
+    local inner=CreateFrame("Frame",nil,scroll);inner:SetSize(WIDE,VIEW);scroll:SetScrollChild(inner)
+    local bubbles,labels,at,range={},{},0,0
+    local latest=button(body,RIGHT+WIDE/2-75,-356,150,"Jump to latest",function() at=range;scroll:SetVerticalScroll(at);S.refresh() end,"primary")
+    local track=ui.scrollbar(body,ui.W-14,-108,VIEW-4,function(to) at=to;scroll:SetVerticalScroll(at);S.refresh() end)
+    latest:SetFrameLevel(scroll:GetFrameLevel()+20)
+    scroll:SetScript("OnMouseWheel",function(_,d) at=math.max(0,math.min(range,at-d*45));scroll:SetVerticalScroll(at);S.refresh() end)
+    local function bubble(i)
+        if bubbles[i] then return bubbles[i] end
+        local b=panel(inner,0,0,10,10,"panel",false)
+        b.t=b:CreateFontString(nil,"OVERLAY",(S.font("text","M")))
+        b.t:SetPoint("TOPLEFT",10,-7);b.t:SetJustifyH("LEFT");b.t:SetWordWrap(true)
+        b:SetHyperlinksEnabled(true)
+        b:SetScript("OnHyperlinkEnter",function(self,link) GameTooltip:SetOwner(self,"ANCHOR_CURSOR");GameTooltip:SetHyperlink(link);GameTooltip:Show() end)
+        b:SetScript("OnHyperlinkLeave",function() GameTooltip:Hide() end)
+        b:SetScript("OnMouseUp",function() if b.entry and b.entry.failed then local e=b.entry;act(function() return S.retry(current,e) end) end end)
+        bubbles[i]=b
+        return b
+    end
+    local function layout(t)
+        local y,nb,nl=8,0,0
+        local function label(str,side)
+            nl=nl+1
+            local l=labels[nl] or text(inner,0,0,WIDE-36,"","muted")
+            labels[nl]=l
+            l:ClearAllPoints();l:SetPoint("TOPLEFT",12,-y);l:SetJustifyH(side);l:SetText(str);l:Show()
+            y=y+15
+        end
+        local function put(str,mine,entry)
+            nb=nb+1
+            local b=bubble(nb)
+            b.entry=entry
+            local role=entry and entry.failed and "failed" or mine and "mine" or "raised"
+            str=S.tint(str,role)
+            b.t:SetWidth(BUBBLE);b.t:SetText(str)
+            local w=math.min(BUBBLE,math.ceil(b.t:GetUnboundedStringWidth())+2)
+            b.t:SetWidth(w)
+            local h=math.ceil(b.t:GetStringHeight())+14
+            b:ClearAllPoints();b:SetSize(w+20,h)
+            b:SetPoint("TOPLEFT",mine and WIDE-w-44 or 12,-y)
+            local c=S.theme[role]
+            b:SetBackdropColor(c[1],c[2],c[3],entry and not entry.failed and .55 or 1)
+            b:EnableMouse(true);b:Show()
+            y=y+h+3
+        end
+        local day,side,last
+        local out,done=t.outbox or {},0
+        -- Undelivered messages keep their place in time.
+        local function pending(before)
+            while out[done+1] and (not before or out[done+1].at<before) do
+                done=done+1
+                local o=out[done]
+                put(o.text,true,o)
+                label(o.failed and color("bad",o.failed..". Click the message to try again.") or "Sending...","RIGHT")
+                side=nil
+            end
+        end
+        for _,m in ipairs(t.msgs) do
+            pending(m.at)
+            local d,mine=date("%Y%j",m.at),m.me and true or false
+            if d~=day then
+                label(d==date("%Y%j",S.now()) and "Today" or date("%A, %b %d",m.at),"CENTER")
+                day,side=d,nil
+            end
+            -- One heading per burst of messages, like other messengers.
+            if side~=mine or m.at-last>300 then
+                y=y+5
+                label((mine and "" or S.shortName(t.seller).."  ")..S.clock(m.at),mine and "RIGHT" or "LEFT")
+            end
+            put(m.text,mine)
+            side,last=mine,m.at
+        end
+        pending()
+        if t.msgs[1] and t.msgs[#t.msgs].me and not (t.outbox and t.outbox[1]) then label("Delivered","RIGHT") end
+        for i=nb+1,#bubbles do bubbles[i]:Hide() end
+        for i=nl+1,#labels do labels[i]:Hide() end
+        inner:SetHeight(math.max(VIEW,y+6))
+        return math.max(0,y+6-VIEW)
+    end
+
+    -- Suggested replies ---------------------------------------------------------
+    local step=panel(body,RIGHT,-392,WIDE,72)
+    local flag=ui.rect(step,0,0,3,72,"accent")
+    local advice=para(step,14,-9,WIDE-28,26)
+    local nextFn
+    local primary=button(step,14,-39,180,"",function() act(nextFn) end,"primary")
+    local accept=button(step,200,-39,150,"",function() act(function() return S.accept(current,current.counter or current.offer) end) end)
+    local decline=button(step,356,-39,100,"No thanks",function() act(function() return S.close(current) end) end)
+
+    -- Reply box. Enter sends and keeps typing. Drafts are kept per conversation.
+    local box=panel(body,RIGHT,-470,WIDE-78,48,"input")
+    local reply=CreateFrame("EditBox",nil,box)
+    reply:SetPoint("TOPLEFT",9,-7);reply:SetSize(WIDE-96,36)
+    reply:SetMultiLine(true);reply:SetFontObject((select(2,S.font("text","M"))));reply:SetAutoFocus(false);reply:SetMaxBytes(256)
+    local placeholder=text(box,10,-8,WIDE-100,"","faint","M")
+    box:EnableMouse(true);box:SetScript("OnMouseDown",function() reply:SetFocus() end)
+    local function edge(role) local c=S.theme[role];box:SetBackdropBorderColor(c[1],c[2],c[3],1) end
+    reply:SetScript("OnEditFocusGained",function() edge("accent") end)
+    reply:SetScript("OnEditFocusLost",function() edge("line") end)
+    local function send()
+        act(function()
+            local message=reply:GetText():gsub("[\r\n]+"," "):match("^%s*(.-)%s*$")
+            local ok,why=S.whisper(current,message)
+            if ok then drafts[current]=nil;reply:SetText("");at=math.huge end
+            return ok,why
+        end)
+    end
+    button(body,RIGHT+WIDE-72,-470,72,"Send",send,"primary",48)
+    reply:SetScript("OnEnterPressed",send)
+    reply:SetScript("OnEscapePressed",reply.ClearFocus)
+    reply:SetScript("OnTextChanged",function(self,user)
+        if user and current then drafts[current]=self:GetText() end
+        placeholder:SetShown(self:GetText()=="")
+    end)
+
+    local drawn,stamp
+    local function drawList()
+        local first,rest,replied={},{},false
+        for _,t in ipairs(S.threads()) do
+            local answered=S.hasReply(t)
+            replied=replied or answered
+            local found=query=="" or t.seller:lower():find(query,1,true) or S.itemName(t.id,t.name):lower():find(query,1,true)
+            if answered and found and filters[filter][3](t,query) then table.insert(waiting(t) and first or rest,t) end
+        end
+        -- Chats that need you stay above the ones waiting for the seller.
+        for _,t in ipairs(rest) do first[#first+1]=t end
+        shown=first
+        if not current and filter==1 and query=="" then current=shown[1] end
+        local old=filter==1 and query=="" and #S.oldChats() or 0
+        local fit=#rows
+        sweep:SetShown(old>0);sweep:SetText("Close "..old.." old chat"..(old==1 and "" or "s"))
+        offset=math.max(0,math.min(offset,#shown-fit))
+        bar.set(offset,fit,#shown)
+        for i,r in ipairs(rows) do
+            local t=shown[i+offset]
+            r.thread=t
+            r:SetShown(t~=nil)
+            if t then S.rebindChart(r,t.id,t.name) end
+            if t then
+                local st=S.states[t.state] or S.states.closed
+                local c=S.theme.accent
+                r.bg:SetColorTexture(c[1],c[2],c[3],t==current and .16 or 0);r.mark:SetShown(t==current)
+                r.icon.item(t.id)
+                r.name:SetText(t.unread and color("head",S.shortName(t.seller)) or S.shortName(t.seller))
+                r.time:SetText(when(t.at or S.now()))
+                r.item:SetText(color(st[2],st[1]).."  "..S.colorName(t.id,t.name))
+                r.last:SetText(lastLine(t))
+                r.close:SetShown(t.state~="closed")
+                r.badge:SetShown(t.unread and true or false)
+                r.badge.n:SetText(tostring(tonumber(t.unread) or 1))
+            end
+        end
+        noneLeft:SetText(#shown==0 and (query~="" and "No matches." or filter==1 and (replied and "No open chats." or S.threads()[1] and "No replies yet." or "") or "Nothing here right now.") or "")
+        tabs.set(filter)
+    end
+
+    -- For the click on the Chats tab, which shows a chat without picking one.
+    function S.locateShown()
+        if not current then drawList() end
+        if current then S.locate(current) end
+    end
+
+    return function()
+        if current and p:IsVisible() then current.unread=nil end
+        drawList()
+        body:SetShown(current~=nil)
+        if current then none.set()
+        elseif shown[1] then none.set("Select a chat on the left")
+        elseif S.threads()[1] then none.set("Sellers appear here when they reply","Replies also pop up on screen while you do something else.")
+        else none.set("No conversations yet","Whisper sellers from the Deals tab. Their replies appear here.","Find deals",function() S.show("Deals") end) end
+        if not current then return end
+        local t=current
+        local who=S.shortName(t.seller)
+        name:SetText(who)
+        local st=S.states[t.state] or S.states.closed
+        state:SetText(color(st[2],st[1]))
+        where.t:SetText(placeText(t))
+        block:SetText(S.db.blocked[t.key] and "Unblock" or "Block")
+        done:SetText(t.state=="closed" and "Reopen" or "Close chat")
+        cardIcon.item(t.id);cardItem:SetText(S.colorName(t.id,t.name))
+        local gain=S.net(t.resale)-t.offer
+        -- Gray means fewer than seven days are known, as on the Deals page.
+        local item=S.items and S.items[t.id]
+        local avg=item and item.avg7
+        prices[1].value:SetText(S.money(t.ask))
+        prices[2].value:SetText(avg and (item.hours or 0)>=167 and S.money(avg) or color("muted",S.money(avg)))
+        prices[3].value:SetText(color("head",S.money(t.offer)))
+        prices[4].value:SetText(S.money(t.max))
+        prices[5].value:SetText(ui.profit(gain))
+
+        local out={}
+        for _,o in ipairs(t.outbox or {}) do out[#out+1]=o.text..(o.failed or "") end
+        local m=t.msgs[#t.msgs]
+        local now=table.concat({#t.msgs,m and m.at or 0,m and m.text or "",date("%j",S.now()),S.set.theme,S.set.accent,table.concat(out,"\n")},"/")
+        if drawn~=t or stamp~=now then
+            local follow=drawn~=t or at>=range-4
+            if drawn~=t then reply:SetText(drafts[t] or "") end
+            range=layout(t)
+            at=follow and range or math.min(at,range)
+            scroll:SetVerticalScroll(at)
+            drawn,stamp=t,now
+        end
+        latest:SetShown(at<range-40)
+        track.set(at,VIEW,VIEW+range)
+        placeholder:SetText("Message "..who);placeholder:SetShown(reply:GetText()=="")
+
+        local label,fn,why=S.suggest(t)
+        nextFn=fn
+        primary:SetShown(label~=nil);if label then primary:SetText(label) end
+        local say=problem and color("bad",problem) or t.mail and color(t.mail.good and "good" or "bad",t.mail.text)
+            or t.notice or why or t.state=="sent" and "Waiting for a reply." or ""
+        advice:SetText(say)
+        step:SetShown(say~="" or label~=nil or t.state=="replied")
+        flag:SetShown(label~=nil or t.state=="agreed")
+        local price=t.counter or t.offer
+        accept:SetText("Accept "..S.money(price))
+        accept:SetShown(t.state=="replied" and label~="Accept at "..S.money(price))
+        decline:SetShown(t.state=="replied" and label~="No thanks")
+    end
+end
+
+-- Notification ----------------------------------------------------------------
+-- Shows the newest unread reply while you are not looking at Chats. Click to open it.
+-- A decline also gets one button per message template, so you can answer without opening Chats.
+local toast,dismissed
+local function buildFollowUps()
+    toast.follow={}
+    for i=1,4 do
+        local b
+        b=button(toast,14+(i-1)%2*150,-74-math.floor((i-1)/2)*28,146,"",function()
+            -- A click meant for the previous reply must not answer the one that just replaced it.
+            if not b.step or GetTime()<toast.ready then return end
+            local ok,why=b.step[3]()
+            if ok then toast:Hide() else toast.problem=why;S.refresh() end
+        end)
+        hint(b,function() return b.step and b.step[1] or "" end,function()
+            local s=b.step
+            if not s then return end
+            local lines={s[2]}
+            if s[4] then
+                local gain=S.net(toast.thread.resale)-s[4]
+                lines[2]=(gain>=0 and "Profit about " or "Loss of about ")..S.money(math.abs(gain)).."."
+                if s[4]>toast.thread.max then lines[3]=color("ff7777","Above your limit of "..S.money(toast.thread.max)..".") end
+            end
+            return lines
+        end)
+        toast.follow[i]=b
+    end
+end
+function S.drawToast(reading)
+    local newest
+    for _,t in ipairs(S.threads()) do if t.unread and (not newest or t.at>newest.at) then newest=t end end
+    local id=newest and newest.key..tostring(newest.unread)..newest.at
+    if reading or not newest or dismissed==id then if toast then toast:Hide() end return end
+    if not toast then
+        toast=panel(UIParent,0,0,324,72,"panel","accent",true)
+        toast:ClearAllPoints();toast:SetPoint("BOTTOMRIGHT",-40,220);toast:SetFrameStrata("DIALOG");toast:EnableMouse(true)
+        toast.icon=ui.icon(toast,14,-14,36)
+        toast.name=text(toast,60,-11,226,"","head","M")
+        toast.last=text(toast,60,-29,252);toast.item=text(toast,60,-46,252,"","muted")
+        local hi=toast:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.04)
+        local x=button(toast,298,-4,22,"x",function() dismissed=toast.id;toast:Hide() end,"ghost",22)
+        hint(x,"Dismiss",function() return {"The reply stays unread in Chats."} end)
+        toast:SetScript("OnMouseUp",function() local t=toast.thread;S.open();S.show("Chats");S.showThread(t) end)
+        buildFollowUps()
+    end
+    toast:SetScale(S.scale()/100)
+    local n=S.unread()
+    if toast.id~=id then toast.problem,toast.ready=nil,GetTime()+.5 end
+    toast.id,toast.thread=id,newest
+    local steps=S.followUps(newest)
+    toast:SetHeight(steps and 136 or 72)
+    for i,b in ipairs(toast.follow) do
+        b.step=steps and steps[i]
+        b:SetShown(b.step~=nil)
+        if b.step then b:SetText(b.step[1]) end
+    end
+    toast.name:SetText(S.shortName(newest.seller)..(n>1 and color("muted","  and "..(n-1).." more") or ""))
+    toast.last:SetText(toast.problem and color("bad",toast.problem) or lastLine(newest));toast.icon.item(newest.id);toast.item:SetText(S.itemName(newest.id,newest.name))
+    toast:Show()
+end

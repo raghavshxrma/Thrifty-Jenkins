@@ -1,0 +1,276 @@
+-- Stock: remembers what you paid, checks COD mail against the deal, and relists.
+local _,S=...
+local A=C_AuctionHouse
+
+function S.lots()
+    S.db.lots[S.me]=S.db.lots[S.me] or {}
+    return S.db.lots[S.me]
+end
+function S.recordBuy(id,name,cost,qty,from)
+    local lots=S.lots()
+    table.insert(lots,1,{id=id,name=name,cost=math.floor(cost/qty+.5),qty=qty,from=from,at=S.now()})
+    while #lots>2000 do table.remove(lots) end
+    local t=from and S.thread(from)
+    if t and t.id==id then t.state,t.unread,t.intent,t.counter="bought",nil,nil,nil;S.touch(t) end
+    S.historyChanged()
+    S.print("Bought "..S.itemName(id,name)..(qty>1 and " x"..qty or "").." for "..S.money(cost)..". It is ready on the Sell tab.")
+    S.refresh()
+end
+-- The most you recently paid for one copy, so the floor price protects every copy.
+function S.cost(id)
+    local best
+    for _,l in ipairs(S.lots()) do
+        if l.id==id and S.now()-l.at<60*86400 then best=math.max(best or 0,l.cost) end
+    end
+    return best
+end
+
+-- COD mail ------------------------------------------------------------------
+local function idOf(link) return link and tonumber(link:match("item:(%d+)")) end
+local function readCOD(i)
+    local _,_,sender,_,_,cod=GetInboxHeaderInfo(i)
+    if not sender or not cod or cod<=0 then return end
+    local mail={sender=sender,cod=cod,qty=0}
+    for slot=1,(ATTACHMENTS_MAX_RECEIVE or 16) do
+        local name,_,_,count=GetInboxItem(i,slot)
+        if name then
+            local id=idOf(GetInboxItemLink(i,slot))
+            if mail.id and mail.id~=id then mail.mixed=true end
+            mail.id,mail.name,mail.qty=id,name,mail.qty+(count or 1)
+        end
+    end
+    return mail
+end
+-- Compares every COD from someone you dealt with to what you agreed.
+S.on("MAIL_INBOX_UPDATE",function()
+    for _,t in ipairs(S.threads()) do t.mail=nil end
+    for i=1,GetInboxNumItems() do
+        local m=readCOD(i)
+        local t=m and S.thread(m.sender)
+        if t and not S.isBought(t) then
+            local good=not m.mixed and m.id==t.id and m.qty>=1 and m.cod<=t.offer*m.qty
+            t.mail={good=good,text=good and ("COD arrived and matches: "..S.money(m.cod).." for "..m.qty.."x "..m.name..".")
+                or ("CAREFUL: the COD is "..S.money(m.cod).." for "..m.qty.."x "..(m.name or "nothing")..". You agreed "..S.money(t.offer).." for "..t.name..".")}
+            local seen=t.mail.text
+            if t.warned~=seen then t.warned=seen;S.print(S.shortName(t.seller)..": "..seen) end
+        end
+    end
+    S.refresh()
+end)
+-- Watch the money leave before recording, because a COD can still be refused.
+local paying
+local function payCOD(i)
+    local m=readCOD(i)
+    if m and m.id and not m.mixed then paying={mail=m,money=GetMoney(),at=GetTime()} end
+end
+if hooksecurefunc and TakeInboxItem then hooksecurefunc("TakeInboxItem",payCOD) end
+
+-- Trades --------------------------------------------------------------------
+local trade
+local function readTrade()
+    local got,id,name,qty,mixed={},nil,nil,0,false
+    for slot=1,(MAX_TRADABLE_ITEMS or 6) do
+        if GetTradePlayerItemLink(slot) then return end
+        local link=GetTradeTargetItemLink(slot)
+        if link then
+            local n,_,count=GetTradeTargetItemInfo(slot)
+            local this=idOf(link)
+            if id and id~=this then mixed=true end
+            id,name,qty=this,n,qty+(count or 1)
+        end
+    end
+    local paid=GetPlayerTradeMoney() or 0
+    if not id or mixed or paid<=0 then return end
+    got.id,got.name,got.qty,got.cost=id,name,qty,paid
+    return got
+end
+S.on("TRADE_SHOW",function()
+    local name,realm=UnitName("NPC")
+    name,realm=S.plain(name),S.plain(realm)
+    trade={from=name and (realm and realm~="" and name.."-"..realm or name)}
+end)
+local function checkTrade()
+    if not trade then return end
+    trade.offer=readTrade()
+    local t=trade.from and S.thread(trade.from)
+    if t and t.state=="agreed" and trade.offer and not trade.warned and (trade.offer.id~=t.id or trade.offer.cost>t.offer*trade.offer.qty) then
+        trade.warned=true
+        S.print("|cffff5555CAREFUL|r  You agreed "..S.money(t.offer).." for "..t.name..". This trade is "..S.money(trade.offer.cost).." for "..trade.offer.name..".")
+    end
+end
+-- The final 0,0 update can arrive after the slots are cleared, so keep the last accepted view.
+S.on("TRADE_ACCEPT_UPDATE",function(mine,theirs) if mine==1 or theirs==1 then checkTrade() end end)
+S.on("TRADE_TARGET_ITEM_CHANGED",checkTrade)
+S.on("TRADE_CLOSED",function() if trade then trade.closed=GetTime() end end)
+S.on("UI_INFO_MESSAGE",function(_,text)
+    text=S.plain(text)
+    if trade and text and text==ERR_TRADE_COMPLETE then
+        local o=trade.offer
+        if o and not (trade.closed and GetTime()-trade.closed>5) then S.recordBuy(o.id,o.name,o.cost,o.qty,trade.from) end
+        trade=nil
+    end
+end)
+
+-- Auction house purchases, for sellers who relist at the agreed price ---------
+local bid
+if hooksecurefunc and A and A.PlaceBid then
+    hooksecurefunc(A,"PlaceBid",function(auction,amount)
+        local ok,info=pcall(A.GetAuctionInfoByID,auction)
+        local id=ok and info and info.itemKey and S.plain(info.itemKey.itemID)
+        bid=id and S.plain(info.buyoutAmount)==amount and {auction=auction,id=id,cost=amount} or nil
+    end)
+end
+S.on("AUCTION_HOUSE_PURCHASE_COMPLETED",function(auction)
+    if bid and bid.auction==auction then S.recordBuy(bid.id,S.itemName(bid.id),bid.cost,1);bid=nil end
+end)
+
+-- Selling -------------------------------------------------------------------
+S.sale={rows={},all=false}
+local prices={} -- item key text -> live result
+local typed={}  -- item key text -> your price
+local function silver(price)
+    if A.SupportsCopperValues and A.SupportsCopperValues() then return math.max(1,math.floor(price)) end
+    return math.max(100,math.floor(price/100)*100)
+end
+-- Lowest price that returns your cost after the cut.
+function S.floorPrice(cost) return cost and math.ceil(cost/.95/100)*100 end
+function S.salePrice(id,cost,live)
+    local item=S.items[id]
+    local floor=S.floorPrice(cost)
+    local usual=item and (item.typical or item.average)
+    local price,note
+    if live and live.first then
+        price=silver(live.first-1)
+        note="Undercuts "..S.money(live.first)
+        if live.own and live.own<=live.first then price,note=live.own,"Matches your own listing" end
+        if usual and price>usual*1.5 then price,note=silver(usual*1.25),"Others ask far above the usual price" end
+    elseif usual then price,note=silver(usual*1.1),live and "No competition. Usual price plus 10%" or "Usual price"
+    end
+    if price and floor and price<floor then return floor,"Market is below your cost. Consider waiting",true end
+    return price,note
+end
+
+function S.scanBags()
+    local groups,order={},{}
+    if S.atAH then
+        for bag=0,(NUM_BAG_SLOTS or 4) do
+            for slot=1,C_Container.GetContainerNumSlots(bag) do
+                local info=C_Container.GetContainerItemInfo(bag,slot)
+                if info and info.itemID and not info.isBound and not info.isLocked then
+                    local cost=S.cost(info.itemID)
+                    if cost or S.sale.all then
+                        local where=ItemLocation:CreateFromBagAndSlot(bag,slot)
+                        if A.IsSellItemValid(where,false) and A.GetItemCommodityStatus(where)==Enum.ItemCommodityStatus.Item then
+                            local key=A.GetItemKeyFromItem(where)
+                            local text=S.itemKeyText(key)
+                            if text then
+                                local g=groups[text]
+                                if not g then
+                                    g={text=text,key=key,id=info.itemID,name=info.itemName,cost=cost,qty=0,bag=bag,slot=slot}
+                                    groups[text]=g
+                                    order[#order+1]=g
+                                end
+                                g.qty=g.qty+(info.stackCount or 1)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for _,g in ipairs(order) do
+        local live=prices[g.text]
+        g.live=live
+        g.price,g.note,g.below=S.salePrice(g.id,g.cost,live)
+        if typed[g.text] then
+            g.price,g.note=typed[g.text],"Your price"
+            g.below=g.cost and g.price<S.floorPrice(g.cost)
+        end
+    end
+    -- Bought items first, then the most valuable.
+    table.sort(order,function(a,b)
+        if (a.cost~=nil)~=(b.cost~=nil) then return a.cost~=nil end
+        if (a.price or 0)~=(b.price or 0) then return (a.price or 0)>(b.price or 0) end
+        return a.text<b.text
+    end)
+    S.sale.rows=order
+    return order
+end
+-- Looks up live prices for the list, one item at a time, while the Sell tab is open.
+function S.pricePass()
+    if not S.atAH or S.searching() or S.sending or S.bulk or S.sale.posting then return end
+    for _,g in ipairs(S.sale.rows) do
+        local p=prices[g.text]
+        if not p or S.now()-p.at>120 then
+            S.searchKey(g.key,function(r,reason)
+                local own
+                for _,x in ipairs(r and r.rows or {}) do if x.own then own=math.min(own or x.price,x.price) end end
+                prices[g.text]={at=S.now(),first=r and r.first,own=own,failed=not r and reason or nil}
+            end)
+            return
+        end
+    end
+end
+function S.setSalePrice(g,price)
+    typed[g.text]=price and silver(price) or nil
+    S.refresh()
+end
+function S.ready(g) return g.price and g.price>0 and (typed[g.text] or (g.live and not g.live.failed and not g.below)) and true or false end
+function S.nextSale()
+    for _,g in ipairs(S.sale.rows) do if S.ready(g) and (g.cost or typed[g.text]) then return g end end
+end
+
+-- Must run from a click. WoW requires one for every listing.
+function S.post(g)
+    local s=S.sale
+    if s.posting and not s.posting.confirm then return end
+    local where=ItemLocation:CreateFromBagAndSlot(g.bag,g.slot)
+    local info=C_Container.GetContainerItemInfo(g.bag,g.slot)
+    if not S.atAH or not info or info.itemID~=g.id or info.isLocked then s.status="Your bags changed. Try again.";return S.refresh() end
+    local p=s.posting
+    if p and (p.text~=g.text or p.price~=g.price) then s.posting,p=nil,nil end
+    local qty=p and p.qty or math.max(1,math.min(g.qty,A.GetAvailablePostCount(where) or 1))
+    local deposit=p and p.deposit or not p and S.deposit(g,qty) or nil
+    local fn=p and A.ConfirmPostItem or A.PostItem
+    local ok,confirm=pcall(fn,where,S.set.duration,qty,nil,g.price)
+    if not ok then s.posting,s.status=nil,"WoW refused the listing. Check the price and try again.";return S.refresh() end
+    s.posting={text=g.text,id=g.id,name=g.name,cost=g.cost,deposit=deposit,price=g.price,qty=qty,at=GetTime(),confirm=not p and confirm or nil}
+    s.status=s.posting.confirm and "WoW wants you to confirm this price. Click again to list it." or "Listing "..g.name.."..."
+    S.refresh()
+end
+function S.deposit(g,qty)
+    local ok,cost=pcall(A.CalculateItemDeposit,ItemLocation:CreateFromBagAndSlot(g.bag,g.slot),S.set.duration,qty or g.qty)
+    return ok and cost or nil
+end
+S.on("AUCTION_HOUSE_AUCTION_CREATED",function()
+    local p=S.sale.posting
+    if not p then return end
+    S.recordListing(p)
+    S.sale.status="Listed "..p.name..(p.qty>1 and " x"..p.qty or "").." for "..S.money(p.price)..(p.qty>1 and " each." or ".")
+    typed[p.text]=nil
+    prices[p.text]=nil
+    S.sale.posting=nil
+    S.refresh()
+end)
+local function failed()
+    if S.sale.posting then S.sale.posting,S.sale.status=nil,"WoW did not list the item. Check the error message and try again.";S.refresh() end
+end
+S.on("AUCTION_HOUSE_POST_ERROR",failed)
+S.on("AUCTION_HOUSE_SHOW_ERROR",failed)
+S.on("AUCTION_HOUSE_CLOSED",function() S.sale.posting=nil;prices={} end)
+S.on("BAG_UPDATE_DELAYED",function() S.refresh() end)
+
+S.onTick(function(now)
+    if paying then
+        if GetMoney()<=paying.money-paying.mail.cod then
+            local m=paying.mail
+            paying=nil
+            S.recordBuy(m.id,m.name,m.cod,m.qty,m.sender)
+        elseif now-paying.at>10 then paying=nil end
+    end
+    local p=S.sale.posting
+    if p and not p.confirm and now-p.at>10 then
+        S.sale.posting,S.sale.status=nil,"No answer from the auction house. Check your auctions before listing again."
+        S.refresh()
+    end
+end)

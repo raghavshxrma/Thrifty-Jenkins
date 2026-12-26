@@ -1,0 +1,417 @@
+-- UI: the window with its tabs, the Deals and Sell pages, and the on-screen button.
+-- Settings, Chats, History and the market snapshot of one item have their own files.
+local _,S=...
+local U=S.ui
+local text,para,panel,button,hint,color,profit=U.text,U.para,U.panel,U.button,U.hint,U.color,U.profit
+local W,H,TOP=U.W,U.H,U.TOP
+local win,pages,tab
+
+-- Deals ---------------------------------------------------------------------
+local function buildDeals(p)
+    local openMarket
+    local function adjust() S.show("Settings","Deal limits") end
+    -- Above the list: what is in it, and what to do with the checked rows.
+    local count=text(p,14,-14,590,"","muted")
+    local bulk=button(p,W-344,-8,214,"Whisper checked items")
+    local limits=button(p,W-124,-8,114,"Adjust limits",adjust)
+    hint(limits,"Adjust limits",function() return {"What counts as a good deal, and which item types to show."} end)
+
+    local deals=U.list(p,10,-40,268,{
+        {"",24},
+        {"Item",172,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
+        {"Lowest ask",70,function(c) return c.ask end,right=true},
+        {"3D low",58,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
+        {"7D low",58,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
+        {"7D avg",58,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
+        {"Resells for",70,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
+        {"Your offer",68,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers.",right=true},
+        {"Profit",66,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut.",right=true},
+        {"ROI",42,function(c) return c.roi end,"Profit compared to what you pay.",right=true},
+        {"Sold/day",60,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
+        {"Listed",48,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
+        {"Your sales",78,function(c) return (select(2,S.record(c.id,c.item.name))) end,"How many you have sold on this character, and your average profit on each after the 5% cut. Copies without a recorded purchase are counted but have no profit. Sorts by average profit.",right=true},
+        {"",54,nil,nil,{"Market",function(c) openMarket(c) end}}},
+        function(c)
+            -- Gray means the service has not collected that many days for this item yet.
+            local function past(price,hours) return price and ((c.item.hours or 0)<hours and color("muted",S.money(price)) or S.money(price)) or "--" end
+            local sold,average=S.record(c.id,c.item.name)
+            return "",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),
+                S.money(c.ask),past(c.item.low3,71),past(c.item.low7,167),
+                c.falling and c.item.avg7 and color("bad",S.money(c.item.avg7)) or past(c.item.avg7,167),
+                S.money(c.resale),color("head",S.money(c.offer)),profit(c.profit),math.floor(c.roi).."%",tostring(c.item.sold),tostring(c.item.listed),
+                sold>0 and sold.."x"..(average and "  "..profit(average) or "") or "--"
+        end,
+        function(c) S.findSellers(c.item,c.offer) end,
+        function(c) return c.id,c.item.name end,
+        {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,
+            locked=function() return S.bulk~=nil end,tip="Every item in the list, also those you have to scroll to."})
+    openMarket=S.buildMarketPage(p,TOP)
+    local none=U.empty(deals.card,170,-90,600)
+
+    -- Before an item is picked: how this works.
+    local guide=panel(p,10,-316,640,202)
+    text(guide,18,-16,600,"Click an item to find its sellers","text","L")
+    for i,s in ipairs({
+        {"Pick a deal","Click a row above. Its sellers load from the live auction house."},
+        {"Check the offer","Change the price if you like, and click a seller to skip them."},
+        {"Whisper all","One click whispers every seller. Their replies appear in Chats."}}) do
+        local y=-50-(i-1)*38
+        local dot=panel(guide,18,y,26,26,"soft","accent")
+        text(dot,0,-6,26,tostring(i),"head","M","CENTER")
+        text(guide,56,y-1,560,s[1],"text","M")
+        text(guide,56,y-16,560,s[2],"muted")
+    end
+    local tip=text(guide,18,-172,600,"","muted")
+
+    -- The picked item and its sellers
+    local chosen=CreateFrame("Frame",nil,p);chosen:SetPoint("TOPLEFT",10,-316);chosen:SetSize(640,202)
+    local icon=U.icon(chosen,2,-1,28)
+    local name=text(chosen,40,-1,590,"","text","M")
+    local about=text(chosen,40,-17,590,"","muted")
+    local sellers=U.list(chosen,0,-34,168,{
+        {"",24},
+        {"Seller",186,function(r) return S.shortName(r.seller):lower() end},
+        {"Asks",90,function(r) return r.price end,right=true},
+        {"Has",56,function(r) return r.qty end,"Copies this seller has listed.",right=true},
+        {"Status",270,function(r) return r.pick and "1" or r.skip and "3"..r.skip or r.off and "2" or "4" end,indent=16}},
+        function(r)
+            local note=r.pick and color("good","Will be whispered") or color("muted",r.skip or r.off and "Skipped by you" or "Over your limit per item")
+            return "",r.skip and color("muted",S.shortName(r.seller)) or S.shortName(r.seller),S.money(r.price),tostring(r.qty),note
+        end,
+        function(r) S.toggleSeller(r) end,nil,
+        {on=function(r) return r.pick end,toggle=function(r) S.toggleSeller(r) end,open=function(r) return not r.skip end,
+            locked=function() return S.sending~=nil or S.bulk~=nil end})
+
+    -- The offer
+    local offer=panel(p,660,-316,290,202)
+    text(offer,14,-16,130,"Offer each","text","M")
+    local amount=U.edit(offer,146,-10,130,function(self)
+        local v=S.parseMoney(self:GetText())
+        if v and v>0 then S.setOffer(v) end
+    end)
+    local resells=U.stat(offer,14,-42,86,"Resells for","What one copy should resell for, before the 5% cut.")
+    local gain=U.stat(offer,102,-42,86,"Profit each","After the 5% auction house cut.")
+    local most=U.stat(offer,190,-42,90,"Pay at most","The highest price that still meets your minimum profit and return.")
+    local bar=U.progress(offer,14,-81,262)
+    local status=para(offer,14,-90,262,38,"","muted")
+    local send=button(offer,14,-130,262,"Whisper all",U.guarded(amount,function() if S.sending then S.stopSending() else S.whisperAll() end end),"primary",32)
+    hint(send,"Whisper every seller marked green",function()
+        local o=S.offer
+        if not o or not o.rows[1] then return {"Click an item first."} end
+        local first=o.rows[1]
+        for _,r in ipairs(o.rows) do if r.pick then first=r;break end end
+        return {S.fill(S.set.msgOffer,{id=o.id,name=o.item.name,ask=first.price,seller=first.seller},o.amount),"Sent 2 seconds apart. "..S.cooldownNote()}
+    end)
+    local hide=button(offer,14,-168,262,"Hide this item for a day",function()
+        if S.offer and not S.sending and not S.bulk then S.db.hidden[S.offer.id]=S.now();S.offer=nil;S.rerank() end
+    end,"ghost")
+    bulk:SetScript("OnClick",U.guarded(amount,function() if S.bulk then S.stopBulk("Stopped.") else S.whisperChecked() end end))
+    hint(bulk,"Whisper the sellers of every checked item",function()
+        return {"Finds the sellers of each item and whispers them, best deals first. Prices are checked live: an item that is no longer a good deal is skipped, and nobody is offered more than Your offer shows now.",
+            "At most "..S.set.maxSellers.." sellers per item, sent 2 seconds apart. "..S.cooldownNote()}
+    end)
+    return function()
+        local o,data=S.offer,S.candidates()
+        deals.update(data,function(c) return o and c.id==o.id end)
+        local age=S.snapshotAge()
+        count:SetText(age and age<=86400 and S.hiddenText() or "")
+        if #data>0 then none.set()
+        elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
+        elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
+        else none.set("Nothing matches your limits right now","Lower the minimums or turn on more item types.","Open limits",adjust) end
+
+        guide:SetShown(o==nil);chosen:SetShown(o~=nil)
+        tip:SetText(S.atAH and "Or check several items and click Whisper checked items." or color("warn","Open the auction house to load sellers."))
+        local q=o and S.offerQuote(o.item,o.amount)
+        if o then
+            icon.item(o.id)
+            name:SetText(S.colorName(o.id,o.item.name,o.item.quality))
+            local held=S.committed(o.id)
+            about:SetText((#o.rows>0 and #o.rows..(#o.rows==1 and " seller" or " sellers")..", "..o.count.." to whisper" or o.busy and "Finding sellers..." or "No sellers to show")
+                ..(held>0 and color("warn","    You already have "..held.." agreed or bought") or ""))
+        end
+        resells.value:SetText(q and S.money(q.resale) or "--")
+        gain.value:SetText(q and profit(q.profit) or "--")
+        most.value:SetText(q and (q.max>0 and S.money(q.max) or color("warn","No price")) or "--")
+        if not o then U.show(amount,"") else U.show(amount,S.money(o.amount)) end
+        amount:SetEnabled(o~=nil and not S.sending and not S.bulk);amount:SetAlpha(o and 1 or .5)
+        sellers.update(o and o.rows or {},function(r) return r.pick end)
+        local s,b=S.sending,S.bulk
+        if b then bar.set(math.max(0,b.at-1)+(s and s.done/#s.queue or 0),#b.queue) else bar.set(s and s.done or 0,s and #s.queue or nil) end
+        status:SetText((b and "Item "..math.max(1,b.at).." of "..#b.queue..". " or "")..(s and "Sending "..s.done.." of "..#s.queue.."..." or b and "Finding sellers..." or S.bulkNote or o and (o.status or (o.hidden or 0)>0 and S.hiddenNote(o)) or ""))
+        send:SetText(s and not b and "Stop" or o and o.count>0 and "Whisper all ("..o.count..")" or "Whisper all")
+        send.style(s and not b and "danger" or "primary")
+        send:SetEnabled(not b and (s~=nil or o~=nil and o.count>0))
+        hide:SetEnabled(o~=nil and not s and not b)
+        local n=#S.checkedItems()
+        bulk:SetText(b and "Stop" or n>0 and "Whisper checked items ("..n..")" or "Whisper checked items")
+        bulk.style(b and "danger" or n>0 and "primary" or "normal")
+        bulk:SetEnabled(b~=nil or n>0 and not s)
+    end
+end
+
+-- Sell ----------------------------------------------------------------------
+local function buildSell(p)
+    local picked
+    local count=text(p,14,-14,560,"","muted")
+    local all=U.check(p,W-250,-12,"Show everything I can sell, not only flips",214,function(on) S.sale.all=on;S.refresh() end)
+    local rows=U.list(p,10,-40,340,{
+        {"Item",250,function(g) return S.itemName(g.id,g.name):lower() end,icon=true},
+        {"Qty",46,function(g) return g.qty end,right=true},
+        {"You paid",92,function(g) return g.cost end,right=true},
+        {"Lowest now",94,function(g) return g.live and g.live.first end,"The cheapest listing on the auction house right now.",right=true},
+        {"List for",92,function(g) return g.price end,right=true},
+        {"Profit each",92,function(g) return g.cost and g.price and S.net(g.price)-g.cost end,"After the 5% auction house cut.",right=true},
+        {"Note",260,function(g) return g.note end,indent=16}},
+        function(g)
+            local lowest=not g.live and color("muted","checking") or g.live.failed and color("bad","failed") or g.live.first and S.money(g.live.first) or "none"
+            return S.colorName(g.id,g.name),tostring(g.qty),g.cost and S.money(g.cost) or "--",lowest,color("head",S.money(g.price)),
+                g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",g.note or "")
+        end,
+        function(g) picked=g.text end,
+        function(g) return g.id,g.name end)
+    local none=U.empty(rows.card,170,-120,600)
+
+    -- The item that is listed next
+    local card=panel(p,10,-388,940,130)
+    local icon=U.icon(card,14,-12,28)
+    local name=text(card,52,-11,370,"","text","M")
+    local about=text(card,52,-27,370,"","muted")
+    local paid=U.stat(card,440,-10,150,"You paid")
+    local gain=U.stat(card,604,-10,150,"Profit each","After the 5% auction house cut.")
+    local fee=U.stat(card,768,-10,150,"Deposit","You get it back when the item sells.")
+    local current
+    text(card,14,-61,60,"List for","muted")
+    local price=U.edit(card,66,-54,120,function(self) if current then S.setSalePrice(current,S.parseMoney(self:GetText())) end end)
+    text(card,206,-61,60,"Duration","muted")
+    local time_=U.segments(card,266,-54,{{AUCTION_DURATION_ONE or "Short",78},{AUCTION_DURATION_TWO or "Medium",78},{AUCTION_DURATION_THREE or "Long",78}},
+        function(i) S.set.duration=i;S.refresh() end)
+    local go=button(card,526,-50,400,"",U.guarded(price,function() if current then S.post(current) end end),"primary",32)
+    local status=para(card,14,-96,912,26,"","muted")
+    return function()
+        S.scanBags()
+        S.pricePass()
+        local chosen
+        for _,g in ipairs(S.sale.rows) do if g.text==picked then chosen=g end end
+        if not chosen then picked=nil end
+        current=chosen or S.nextSale()
+        rows.update(S.sale.rows,function(g) return current and g.text==current.text end)
+        local n,ready=#S.sale.rows,0
+        for _,g in ipairs(S.sale.rows) do if S.ready(g) then ready=ready+1 end end
+        count:SetText(n>0 and n..(n==1 and " item" or " items").." in your bags, "..ready.." ready to list." or "")
+        if n>0 then none.set()
+        elseif not S.atAH then none.set("Open the auction house to list your items","Items you bought are priced against live listings here.")
+        else none.set("Nothing to list","Items you buy by trade, COD or auction appear here.") end
+        all:SetChecked(S.sale.all)
+        U.show(price,current and current.price and S.money(current.price) or "")
+        price:SetEnabled(current~=nil);price:SetAlpha(current and 1 or .5)
+        time_.set(S.set.duration)
+        icon:SetShown(current~=nil);if current then icon.item(current.id) end
+        name:SetText(current and S.colorName(current.id,current.name) or "Click an item to list it")
+        about:SetText(current and (current.note or "") or "The next item that is ready is picked for you.")
+        paid.value:SetText(current and current.cost and S.money(current.cost) or "--")
+        gain.value:SetText(current and current.cost and current.price and profit(S.net(current.price)-current.cost) or "--")
+        local posting=S.sale.posting
+        local ok=current and S.ready(current) and (not posting or posting.confirm)
+        go:SetText(current and current.price and (posting and posting.confirm and "Confirm: list " or "List ")..current.name.." for "..S.money(current.price) or "Nothing ready to list")
+        go:SetEnabled(ok and true or false)
+        local deposit=current and S.deposit(current)
+        fee.value:SetText(deposit and S.money(deposit) or "--")
+        status:SetText(S.sale.status or (current and current.below and color("warn","Type a price to list it anyway, or keep it until the market recovers."))
+            or current and "WoW needs one click for each listing. Click again after each one to work through the list." or "")
+    end
+end
+
+-- Size ----------------------------------------------------------------------
+-- Percent. Never larger than the screen fits, so the setting can always be reached to undo it.
+local MIN_SCALE,MAX_SCALE=50,200
+local function limitScale(n)
+    local fits=math.floor(100*math.min(UIParent:GetWidth()/W,UIParent:GetHeight()/H))
+    return math.max(MIN_SCALE,math.min(MAX_SCALE,fits,math.floor(n+.5)))
+end
+function S.scale() return limitScale(S.set.scale) end
+-- x,y is the spot in the window that stays put on screen, so a button stays under the cursor.
+local function applyScale(x,y)
+    local old,new=win:GetScale(),S.scale()/100
+    if math.abs(old-new)<.001 then return end
+    x,y=x or W/2,y or -H/2
+    local left,top=win:GetLeft(),win:GetTop()
+    win:SetScale(new)
+    if not left or not top then return end
+    -- Offsets count in the window's own scale.
+    win:ClearAllPoints()
+    win:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",(left+x)*old/new-x,(top+y)*old/new-y)
+end
+function S.resize(n,x,y) S.set.scale=limitScale(n);applyScale(x,y);S.refresh() end
+
+-- Window --------------------------------------------------------------------
+local TABS={
+    {"Deals","Find items to flip and whisper their sellers."},
+    {"Chats","Read the replies and agree on a price."},
+    {"Sell","List what you bought."},
+    {"History","Your profit, and every purchase and sale."},
+    {"Settings","Limits, offers, messages and the look of this window."},
+}
+local function badge(parent,x,y)
+    local b=panel(parent,x,y,20,16,"accent",false)
+    b.n=text(b,0,-3,20,"","onAccent",nil,"CENTER")
+    function b.set(n) b:SetShown(n>0);b.n:SetText(n>99 and "99" or tostring(n)) end
+    return b
+end
+local function tabButton(i,label,about)
+    local last=i==#TABS
+    local b=CreateFrame("Button",nil,win)
+    b.flat=true
+    b:SetPoint("TOPLEFT",last and W-108 or 10+(i-1)*100,-41);b:SetSize(98,32)
+    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
+    b.line=U.rect(b,0,-30,98,2,"accent")
+    b.badge=badge(b,74,-8);b.badge:Hide()
+    function b.pick(on)
+        b.line:SetShown(on)
+        b:SetNormalFontObject((select(2,S.font(on and "head" or "muted","M"))))
+    end
+    -- A button needs its font before its text.
+    b.pick(false);b:SetText(label)
+    b:SetScript("OnClick",function() S.show(label);if label=="Chats" then S.locateShown() end end)
+    hint(b,label,function() return {about} end)
+    return b
+end
+-- The auction houses the service downloads, under the button that shows the current one.
+local function buildMarketMenu(under)
+    local menu,rows=nil,{}
+    local function draw()
+        local list=S.markets()
+        menu:SetHeight(#list*26+10)
+        for i,key in ipairs(list) do
+            local b=rows[i] or button(menu,5,-5-(i-1)*26,under.w-10,"",function() menu:Hide();S.useMarket(rows[i].key) end)
+            rows[i],b.key=b,key
+            b:SetText(S.marketTitle(key));b.style(key==S.market and "picked" or "ghost");b:Show()
+        end
+        for i=#list+1,#rows do rows[i]:Hide() end
+    end
+    under:SetScript("OnClick",function()
+        if #S.markets()==0 then return end
+        if not menu then
+            menu=panel(win,170,-35,under.w,40,"raised","accent",true)
+            menu:SetFrameStrata("DIALOG");menu:EnableMouse(true);menu:Hide()
+        end
+        if menu:IsShown() then menu:Hide() else draw();menu:Show() end
+    end)
+    return function() if menu then menu:Hide() end end
+end
+local closeMenu=function() end
+local function build()
+    win=CreateFrame("Frame","ThriftyJenkinsWindow",UIParent,"BackdropTemplate")
+    win:SetSize(W,H);win:SetPoint("CENTER");win:SetScale(S.scale()/100);win:SetFrameStrata("HIGH");win:SetToplevel(true)
+    U.backdrop(win,"bg","line")
+    win:EnableMouse(true);win:SetMovable(true);win:SetClampedToScreen(true);win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart",win.StartMoving);win:SetScript("OnDragStop",win.StopMovingOrSizing)
+    win:SetScript("OnShow",S.refresh);win:SetScript("OnHide",function() closeMenu();S.refresh() end)
+    win:Hide()
+    table.insert(UISpecialFrames,"ThriftyJenkinsWindow")
+    U.rect(win,1,-1,W-2,TOP-2,"side","BORDER")
+    U.rect(win,1,-TOP+1,W-2,1,"line")
+    U.icon(win,12,-9,22):SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
+    text(win,42,-14,124,"Thrifty Jenkins","head","M")
+    win.market=button(win,170,-8,200,"")
+    win.market.w=200
+    closeMenu=buildMarketMenu(win.market)
+    hint(win.market,"Auction house",function() return {"Click to switch between the houses your service downloads. Match your realm type and faction."} end)
+    win.dot=win:CreateTexture(nil,"ARTWORK");win.dot:SetPoint("TOPLEFT",382,-17);win.dot:SetSize(6,6)
+    win.age=text(win,394,-15,290)
+    local reload=button(win,W-160,-8,114,"Reload prices",function() (C_UI and C_UI.Reload or ReloadUI)() end)
+    hint(reload,"Reload prices",function() return {"Reloads the interface, because WoW only reads new prices while loading."} end)
+    local x=button(win,W-38,-8,28,"x",function() win:Hide() end,"ghost")
+    hint(x,"Close",function() return {"Offers that are being sent go on."} end)
+    pages={}
+    -- Tabs first, so they stay above the pages.
+    for i,t in ipairs(TABS) do pages[i]={title=t[1],button=tabButton(i,t[1],t[2])} end
+    for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,S.buildHistory,S.buildSettings}) do
+        local page=CreateFrame("Frame",nil,win)
+        page:SetPoint("TOPLEFT",0,-TOP);page:SetSize(W,U.PAGE);page:Hide()
+        pages[i].frame,pages[i].draw=page,make(page)
+    end
+    tab="Deals"
+end
+-- section is a part of Settings.
+function S.show(name,section)
+    tab=name
+    closeMenu()
+    if name=="Sell" then S.sale.status=nil end
+    if section then S.settingsSection=section end
+    S.refresh()
+end
+function S.open()
+    if not win then build() end
+    win:Show()
+    if S.unread()>0 then S.show("Chats") end
+end
+function S.toggle()
+    if win and win:IsShown() then win:Hide() else S.open() end
+end
+local launcher
+function S.draw()
+    if win and win:IsShown() then
+        applyScale()
+        for _,page in ipairs(pages) do
+            local on=page.title==tab
+            page.frame:SetShown(on)
+            if on then page.draw() end
+        end
+        for _,page in ipairs(pages) do
+            page.button.pick(page.title==tab)
+            if page.title=="Chats" then page.button.badge.set(S.unread()) end
+        end
+        win.market:SetText(S.marketTitle(S.market))
+        local age=S.snapshotAge()
+        local role=(S.marketGuess or age and age>3*3600) and "warn" or "good"
+        local c=S.theme[role];win.dot:SetColorTexture(c[1],c[2],c[3],1);win.dot:SetShown(S.marketGuess or age~=nil)
+        win.age:SetText(S.marketGuess and color("warn","Is this your realm type? Click to change.")
+            or age and color(role=="warn" and "warn" or "muted","Prices from "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago") or "")
+    end
+    if launcher then launcher.badge.set(S.unread()) end
+    S.drawToast(win and win:IsShown() and tab=="Chats")
+end
+
+-- Launcher ------------------------------------------------------------------
+-- A small button outside the window. Click opens Chats or closes the window, drag moves it.
+local function buildLauncher()
+    local b=CreateFrame("Button",nil,UIParent)
+    launcher=b
+    -- Above the window, so it can also close a window that covers it.
+    b:SetSize(28,28);b:SetFrameStrata("DIALOG");b:SetAlpha(.7)
+    b:SetMovable(true);b:SetClampedToScreen(true);b:RegisterForDrag("LeftButton")
+    local at=S.db.launcherAt
+    if at then b:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",at.x,at.y) else b:SetPoint("LEFT",UIParent,"LEFT",12,0) end
+    local edge=b:CreateTexture(nil,"BACKGROUND");edge:SetAllPoints();S.skin(edge,"accent",1)
+    local icon=b:CreateTexture(nil,"ARTWORK")
+    icon:SetPoint("TOPLEFT",1,-1);icon:SetSize(26,26)
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01");icon:SetTexCoord(.08,.92,.08,.92)
+    b.badge=badge(b,18,6);b.badge:Hide()
+    hint(b,"Thrifty Jenkins",function() return {"Click to open Chats or close the window. Drag to move.","Hide this button in Settings."} end)
+    local enter,leave=b:GetScript("OnEnter"),b:GetScript("OnLeave")
+    b:SetScript("OnEnter",function(self) self:SetAlpha(1);if not self.moving then enter(self) end end)
+    b:SetScript("OnLeave",function(self) self:SetAlpha(.7);leave(self) end)
+    b:SetScript("OnDragStart",function(self) self.moving=true;GameTooltip:Hide();self:StartMoving() end)
+    local function drop(self)
+        if not self.moving then return end
+        self:StopMovingOrSizing()
+        self.moving,self.dropped=nil,GetTime()
+        S.db.launcherAt={x=self:GetLeft(),y=self:GetTop()}
+    end
+    b:SetScript("OnDragStop",drop);b:SetScript("OnHide",drop)
+    b:SetScript("OnClick",function(self)
+        -- Letting go after a drag is not a click.
+        if self.moving or self.dropped==GetTime() then return end
+        if win and win:IsShown() then win:Hide() else S.open();S.show("Chats");S.locateShown() end
+    end)
+end
+function S.drawLauncher()
+    if S.set.launcher and not launcher then buildLauncher() end
+    if launcher then launcher:SetShown(S.set.launcher) end
+end
+S.on("PLAYER_LOGIN",S.drawLauncher)
+
+-- Keeps ages and sale prices current while the window is open.
+local last=0
+S.onTick(function(now) if win and win:IsShown() and now-last>1 then last=now;S.refresh() end end)

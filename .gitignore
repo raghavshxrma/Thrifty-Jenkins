@@ -1,0 +1,43 @@
+# Compiled service (service/Build.ps1)
+*.exe
+*.pdb
+/service/bin/
+/service/obj/
+
+# Service state, if copied here from %ProgramData%\ThriftyJenkins
+/config.ini
+/service/config.ini
+/service/history/
+*.log
+*.log.old
+
+# Test output: layouts from tests/run.py, pictures from tests/draw.ps1
+*.tsv
+/tests/*.png
+
+# WoW saved variables (contain chats and trade history)
+SavedVariables/
+ThriftyJenkinsDB.lua
+ThriftyJenkins.lua
+*.lua.bak
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+*:Zone.Identifier
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+/original/

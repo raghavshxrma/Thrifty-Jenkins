@@ -1,0 +1,368 @@
+-- Widgets: the flat, themed building blocks of every page. x and y count from the top left, y is negative.
+local _,S=...
+local WHITE="Interface\\Buttons\\WHITE8x8"
+local W,H=960,600       -- the window
+local TOP=74            -- its header, above every page
+local color=S.ink
+
+local function text(parent,x,y,w,str,role,size,align)
+    local t=parent:CreateFontString(nil,"OVERLAY",(S.font(role,size)))
+    t:SetPoint("TOPLEFT",x,y);t:SetWidth(w);t:SetJustifyH(align or "LEFT");t:SetWordWrap(false)
+    t:SetText(str or "")
+    return t
+end
+-- Text over several lines in a fixed height.
+local function para(parent,x,y,w,h,str,role,size,align)
+    local t=text(parent,x,y,w,str,role,size,align)
+    t:SetWordWrap(true);t:SetHeight(h);t:SetJustifyV("TOP")
+    return t
+end
+local function rect(parent,x,y,w,h,role,layer,alpha)
+    local t=parent:CreateTexture(nil,layer or "ARTWORK")
+    t:SetPoint("TOPLEFT",x,y);t:SetSize(w,h)
+    return S.skin(t,role,alpha)
+end
+local function backdrop(f,role,edge,solid)
+    f:SetBackdrop({bgFile=WHITE,edgeFile=edge and WHITE or nil,edgeSize=edge and 1 or nil})
+    S.paint(function()
+        local c=S.theme[role]
+        f:SetBackdropColor(c[1],c[2],c[3],S.surface(role,solid))
+        if edge then c=S.theme[edge];f:SetBackdropBorderColor(c[1],c[2],c[3],1) end
+    end)
+end
+local function panel(parent,x,y,w,h,role,edge,solid)
+    local f=CreateFrame("Frame",nil,parent,"BackdropTemplate")
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(w,h)
+    if edge==nil then edge="line" end
+    backdrop(f,role or "panel",edge,solid)
+    return f
+end
+local function hint(frame,title,fn)
+    frame:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+        GameTooltip:SetText(type(title)=="function" and title() or title)
+        for _,line in ipairs(fn(self) or {}) do GameTooltip:AddLine(line,.85,.85,.85,true) end
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnLeave",function() GameTooltip:Hide() end)
+end
+
+-- Fill, border and text. One primary button per area: the step that most likely comes next.
+local KINDS={
+    primary={"accent","accent","onAccent"},normal={"raised","line","text"},ghost={nil,nil,"muted"},
+    danger={"raised","line","bad"},picked={"soft","accent","head"},
+}
+local function button(parent,x,y,w,str,fn,kind,h)
+    local b=CreateFrame("Button",nil,parent,"BackdropTemplate")
+    b.flat=true
+    b:SetPoint("TOPLEFT",x,y);b:SetSize(w,h or 24)
+    b:SetBackdrop({bgFile=WHITE,edgeFile=WHITE,edgeSize=1})
+    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.10)
+    b:SetPushedTextOffset(0,-1)
+    b:SetMotionScriptsWhileDisabled(true)
+    local function draw()
+        local k,on=KINDS[b.kindOf],b:IsEnabled()
+        local fill,edge=S.theme[on and k[1] or "raised"],S.theme[on and k[2] or "line"]
+        local see=k[1] and (on and 1 or .45) or 0
+        b:SetBackdropColor(fill[1],fill[2],fill[3],see)
+        b:SetBackdropBorderColor(edge[1],edge[2],edge[3],see)
+        b:SetNormalFontObject((select(2,S.font(k[3]))))
+        b:SetDisabledFontObject((select(2,S.font("faint"))))
+    end
+    function b.style(name) if b.kindOf~=name then b.kindOf=name;draw() end end
+    b.kindOf=kind or "normal"
+    b:SetScript("OnEnable",draw);b:SetScript("OnDisable",draw)
+    S.paint(draw)
+    b:SetText(str);b:SetScript("OnClick",fn)
+    -- For buttons that form a menu, where centered names are hard to scan.
+    function b.left() local t=b:GetFontString();t:ClearAllPoints();t:SetPoint("LEFT",14,0);t:SetJustifyH("LEFT") end
+    return b
+end
+-- A row of buttons of which one is picked. items are {label,width}.
+local function segments(parent,x,y,items,pick,h)
+    local g={}
+    for i,item in ipairs(items) do
+        g[i]=button(parent,x,y,item[2],item[1],function() pick(i) end,"normal",h)
+        x=x+item[2]+4
+    end
+    function g.set(at) for i,b in ipairs(g) do b.style(i==at and "picked" or "normal") end end
+    return g
+end
+local function edit(parent,x,y,w,enter)
+    local e=CreateFrame("EditBox",nil,parent,"BackdropTemplate")
+    e:SetPoint("TOPLEFT",x,y);e:SetSize(w,24);e:SetAutoFocus(false)
+    e:SetFontObject((select(2,S.font("text"))));e:SetTextInsets(7,7,0,0)
+    backdrop(e,"input","line")
+    local function edge(role) local c=S.theme[role];e:SetBackdropBorderColor(c[1],c[2],c[3],1) end
+    e:SetScript("OnEditFocusGained",function(self) edge("accent");self:HighlightText() end)
+    e:SetScript("OnEditFocusLost",function(self) edge("line");self:HighlightText(0,0);if self.left then self:left() end end)
+    e:SetScript("OnEscapePressed",e.ClearFocus)
+    e:SetScript("OnEnterPressed",function(self) enter(self);self:ClearFocus() end)
+    e.commit=function() enter(e);e:ClearFocus();S.refresh() end
+    return e
+end
+-- Money buttons never act on a price the button did not show. If a price was typed
+-- without pressing Enter, the first click only applies it.
+local function guarded(box,fn)
+    return function() if box:HasFocus() then box.commit() else fn() end end
+end
+-- Never replaces text the player is typing.
+local function show(box,value) if not box:HasFocus() and box:GetText()~=value then box:SetText(value) end end
+
+-- The label is part of the click area. fn(on) gets the new state.
+local function check(parent,x,y,label,w,fn)
+    local b=CreateFrame("CheckButton",nil,parent,"BackdropTemplate")
+    b:SetPoint("TOPLEFT",x,y);b:SetSize(16,16)
+    backdrop(b,"input","line")
+    b:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    local mark=b:GetCheckedTexture()
+    mark:ClearAllPoints();mark:SetPoint("CENTER",0,0);mark:SetSize(22,22);mark:SetDesaturated(true)
+    S.paint(function() local c=S.theme.head;mark:SetVertexColor(c[1],c[2],c[3]) end)
+    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"accent",.25)
+    b:SetScript("OnEnable",function() b:SetAlpha(1) end);b:SetScript("OnDisable",function() b:SetAlpha(.4) end)
+    if label then
+        b.label=text(parent,x+23,y-3,w,label)
+        b:SetHitRectInsets(0,-(w+7),0,0)
+    end
+    b:SetScript("OnClick",function(self) fn(self:GetChecked() and true or false) end)
+    return b
+end
+local function icon(parent,x,y,size)
+    local t=parent:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("TOPLEFT",x,y);t:SetSize(size,size);t:SetTexCoord(.08,.92,.08,.92)
+    t.item=function(id)
+        local get=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+        t:SetTexture(id and get and select(5,get(id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+    end
+    return t
+end
+-- A small title with a value under it. An optional tip explains the number.
+local function stat(parent,x,y,w,title,tip,size)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(w,34);f:EnableMouse(tip~=nil)
+    if tip then hint(f,title,function() return {tip} end) end
+    f.title=text(f,0,0,w,title,"muted")
+    f.value=text(f,0,-15,w,"","text",size or "M")
+    return f
+end
+local function progress(parent,x,y,w)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(w,4)
+    rect(f,0,0,w,4,"raised","BACKGROUND")
+    local bar=rect(f,0,0,1,4,"accent")
+    -- Hidden without a total.
+    function f.set(done,total)
+        f:SetShown(total~=nil and total>0)
+        if total and total>0 then bar:SetWidth(math.max(1,w*math.min(1,done/total))) end
+    end
+    f:Hide()
+    return f
+end
+-- Shows where you are in a long list, and can be dragged or clicked. go(at) scrolls to a position from 0 to total-fits.
+local function scrollbar(parent,x,y,h,go)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(8,h);f:EnableMouse(true)
+    rect(f,3,0,2,h,"line","BACKGROUND")
+    local thumb=rect(f,1,0,6,h,"muted")
+    local tall,room,most,top,grab=h,0,0,0,0
+    function f.set(at,fits,total)
+        most=math.max(0,total-fits)
+        f:SetShown(most>0)
+        if most==0 then return end
+        tall=math.max(24,h*fits/total);room=h-tall
+        top=room*math.min(1,at/most)
+        thumb:ClearAllPoints();thumb:SetPoint("TOPLEFT",1,-top);thumb:SetSize(6,tall)
+    end
+    local function cursor()
+        local _,cy=GetCursorPosition()
+        return f:GetTop()-cy/f:GetEffectiveScale()
+    end
+    local function drag() if room>0 then go(math.max(0,math.min(1,(cursor()-grab)/room))*most) end end
+    f:SetScript("OnMouseDown",function()
+        local at=cursor()
+        grab=at>=top and at<=top+tall and at-top or tall/2
+        f:SetScript("OnUpdate",drag);drag()
+    end)
+    local function drop() f:SetScript("OnUpdate",nil) end
+    f:SetScript("OnMouseUp",drop);f:SetScript("OnHide",drop)
+    f:Hide()
+    return f
+end
+
+-- A list of rows with columns {title,width,key,tip}, in a card of height h. fill(entry) returns one string per column.
+-- key(entry) returns the value a click on the title sorts by. Text starts A to Z, numbers high to low.
+-- A second click reverses, a third goes back to the usual order.
+-- item(entry) returns the id and name for the hover graph and the icon, for lists that show items. The icon goes before
+-- the column with icon=true. Columns with right=true line up their numbers, and indent keeps text away from them.
+-- A column with a fifth value {label,fn} holds a button in each row, and must come last.
+-- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
+-- its title for every row. open(entry) false hides the box of a row that cannot be checked.
+local HEAD=24
+local function list(parent,x,y,h,columns,fill,click,item,check_)
+    local l={rows={},offset=0,data={},view={},heads={},count=0}
+    local width=0
+    for _,c in ipairs(columns) do width=width+c[2] end
+    local card=panel(parent,x,y,width+14,h)
+    l.card=card
+    rect(card,1,-1,width+12,HEAD-2,"raised","BORDER")
+    local at=2
+    for i,c in ipairs(columns) do
+        local side=c.right and "RIGHT" or "LEFT"
+        if c[3] then
+            local t=CreateFrame("Button",nil,card)
+            t:SetPoint("TOPLEFT",at,-2);t:SetSize(c[2],HEAD-4)
+            local hi=t:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.10)
+            t.label=text(t,4+(c.indent or 0),-5,c[2]-8-(c.indent or 0),c[1],"muted",nil,side)
+            t.arrow=t:CreateTexture(nil,"ARTWORK")
+            t.arrow:SetTexture("Interface\\Buttons\\UI-SortArrow");t.arrow:SetSize(9,8);t.arrow:Hide()
+            -- On the side the title does not use.
+            t.arrow:SetPoint(c.right and "TOPLEFT" or "TOPRIGHT",c.right and 1 or -1,-6)
+            t:SetScript("OnClick",function() l.sortBy(i) end)
+            hint(t,c[1],function() return {c[4] or "Click to sort.",c[4] and "Click to sort." or nil} end)
+            l.heads[i]=t
+        elseif c[1]~="" then text(card,at+4,-7,c[2]-8,c[1],"muted",nil,side) end
+        at=at+c[2]
+    end
+    if check_ and check_.all then
+        l.all=check(card,6,-4,nil,0,function() check_.all(not l.allOn) end)
+        hint(l.all,function() return l.allOn and "Uncheck all" or "Check all" end,function() return {check_.tip} end)
+    end
+    local area=CreateFrame("Frame",nil,card)
+    area:SetPoint("TOPLEFT",2,-HEAD);area:SetSize(width,h-HEAD-2);area:EnableMouseWheel(true)
+    local bar=scrollbar(card,width+4,-HEAD-2,h-HEAD-6,function(to) l.offset=math.floor(to+.5);l.update() end)
+    local function row(i)
+        local r=CreateFrame("Button",nil,area)
+        r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints()
+        r.mark=r:CreateTexture(nil,"BORDER");r.mark:SetPoint("TOPLEFT",0,0);S.skin(r.mark,"accent",1)
+        local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
+        r.cells={}
+        for j,c in ipairs(columns) do r.cells[j]=text(r,0,0,c[2]-8-(c.icon and 21 or c.indent or 0),"",nil,nil,c.right and "RIGHT" or "LEFT") end
+        r:SetScript("OnClick",function() if r.entry then click(r.entry);S.refresh() end end)
+        if check_ then
+            r.check=check(r,4,0,nil,0,function() if r.entry then check_.toggle(r.entry);S.refresh() end end)
+        end
+        local function shown() if r.entry then return item(r.entry) end end
+        if item then S.bindChart(r,shown);r.icon=icon(r,0,0,16) end
+        local last=columns[#columns]
+        if last[5] then
+            r.action=button(r,width-last[2],0,last[2]-2,last[5][1],function() if r.entry then last[5][2](r.entry) end end,"ghost")
+            if item then S.bindChart(r.action,shown) end
+        end
+        l.rows[i]=r
+        return r
+    end
+    -- Fits the rows to the row height chosen in Settings.
+    local laid
+    local function layout()
+        local tall=S.rowHeight()
+        if laid==tall then return end
+        laid=tall
+        l.count=math.floor((h-HEAD-2)/tall)
+        for i=1,math.max(l.count,#l.rows) do
+            local r=l.rows[i] or row(i)
+            r:ClearAllPoints();r:SetPoint("TOPLEFT",0,-(i-1)*tall);r:SetSize(width,tall-1)
+            r.mark:SetSize(3,tall-1)
+            local cx,mid=4,-math.floor((tall-11)/2)
+            for j,c in ipairs(columns) do
+                local pad=c.icon and 21 or c.indent or 0
+                if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)) end
+                r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
+                cx=cx+c[2]
+            end
+            if r.check then r.check:ClearAllPoints();r.check:SetPoint("TOPLEFT",6,-math.floor((tall-17)/2)) end
+            if r.action then r.action:SetHeight(tall-1) end
+        end
+    end
+    -- Sorts a copy, because the original order decides who is whispered and what is listed first.
+    local function arrange()
+        l.view=l.data
+        if not l.sorted then return end
+        local key,down=columns[l.sorted][3],l.down
+        local keyed={}
+        for i,e in ipairs(l.data) do keyed[i]={e=e,i=i,v=key(e)} end
+        table.sort(keyed,function(a,b)
+            if a.v==b.v then return a.i<b.i end
+            -- Unknown values stay at the bottom in both directions.
+            if a.v==nil or b.v==nil then return b.v==nil end
+            if down then return a.v>b.v end
+            return a.v<b.v
+        end)
+        l.view={}
+        for i,k in ipairs(keyed) do l.view[i]=k.e end
+    end
+    function l.sortBy(i)
+        local first=false
+        for _,e in ipairs(l.data) do
+            local v=columns[i][3](e)
+            if v~=nil then first=type(v)=="number";break end
+        end
+        if l.sorted~=i then l.sorted,l.down,l.first=i,first,first
+        elseif l.down==l.first then l.down=not l.down
+        else l.sorted=nil end
+        for j,t in pairs(l.heads) do
+            t.arrow:SetShown(l.sorted==j)
+            t.label:SetFontObject((select(2,S.font(l.sorted==j and "head" or "muted"))))
+            if l.sorted==j then t.arrow:SetTexCoord(0,.5625,l.down and 0 or 1,l.down and 1 or 0) end
+        end
+        l.offset=0
+        arrange()
+        l.update()
+    end
+    function l.update(data,selected)
+        if data then l.data=data;arrange() end
+        if selected~=nil then l.selected=selected end
+        layout()
+        l.offset=math.max(0,math.min(l.offset,#l.view-l.count))
+        bar.set(l.offset,l.count,#l.view)
+        if l.all then
+            l.allOn=#l.data>0
+            for _,e in ipairs(l.data) do if not check_.on(e) then l.allOn=false;break end end
+            l.all:SetChecked(l.allOn);l.all:SetEnabled(#l.data>0 and not check_.locked())
+        end
+        for i,r in ipairs(l.rows) do
+            local e=i<=l.count and l.view[i+l.offset] or nil
+            r.entry=e
+            r:SetShown(e~=nil)
+            if item and e then
+                S.rebindChart(r,item(e));r.icon.item((item(e)))
+                if r.action then S.rebindChart(r.action,item(e)) end
+            end
+            if e then
+                local on=l.selected and l.selected(e)
+                local c=S.theme[on and "accent" or "text"]
+                r.bg:SetColorTexture(c[1],c[2],c[3],on and .16 or (i%2==0 and .03 or 0))
+                r.mark:SetShown(on and true or false)
+                if check_ then
+                    r.check:SetShown(not check_.open or check_.open(e))
+                    r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
+                end
+                for j,v in ipairs({fill(e)}) do r.cells[j]:SetText(v) end
+            end
+        end
+    end
+    area:SetScript("OnMouseWheel",function(_,d) l.offset=l.offset-d*3;l.update() end)
+    return l
+end
+-- What to do when a page or list has nothing to show, centered in the given area.
+local function empty(parent,x,y,w)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(w,90)
+    f.title=text(f,0,0,w,"","text","M","CENTER")
+    f.body=para(f,0,-20,w,30,"","muted",nil,"CENTER")
+    f.button=button(f,w/2-80,-54,160,"",function() f.go() end)
+    -- Hidden without a title. The button is optional.
+    function f.set(title,body,label,go)
+        f:SetShown(title~=nil)
+        if not title then return end
+        f.title:SetText(title);f.body:SetText(body or "")
+        f.button:SetShown(label~=nil);f.go=go
+        if label then f.button:SetText(label) end
+    end
+    f:Hide()
+    return f
+end
+local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
+
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,button=button,segments=segments,edit=edit,guarded=guarded,
+    show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
+    W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

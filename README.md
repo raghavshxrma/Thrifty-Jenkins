@@ -1,0 +1,84 @@
+# Thrifty Jenkins (private build)
+
+Find flips, whisper every seller an offer, manage the replies, relist what you bought.
+
+## Install
+
+1. Copy this folder to a Windows drive and double-click `Install.cmd`.
+2. Approve the Windows prompt and pick your auction houses by number.
+3. Restart WoW once, then type `/thrifty` or open the auction house.
+
+The installer copies the addon into `_forever_\Interface\AddOns\ThriftyJenkins` and starts a Windows
+service called "Thrifty Jenkins market data". Run `Install.cmd` again to change auction houses.
+`Uninstall.cmd` removes the service.
+
+## Use
+
+| Tab | What you do |
+| --- | --- |
+| Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
+| Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
+| Sell | Bought items are priced against live listings. Click **List** once per item. |
+| History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. |
+| Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. |
+
+- Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
+  is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
+- The line above the list counts the items hidden by each kind of setting. Items without recent sales or with too much supply are not counted.
+- Click a column title to sort. Click again to reverse, and a third time for the usual order.
+- 3D low, 7D low and 7D avg use the lowest ask of each hour. Gray means the service does not know that many days yet.
+- **Your sales** in Deals is how many of that item this character has sold and the average profit on each, from History.
+- Deals whose price is falling (last 2 days against the days before) rank lower the steeper the drop. From 10% down, 7D avg is red.
+- Hover over an item in any list for the original addon's 7 day graph: hourly sale price, units sold and units listed. An item whose
+  history the service has not downloaded yet shows its lowest asks of the last 24 hours instead. At the auction house
+  it also appears beside item tooltips, bags included. It can be turned off in Settings.
+- **Market** at the end of a deal opens its market snapshot, like in the original addon: the 7 day graph, every listed price with its units,
+  and the estimated sales of the week. Hover over a sales bar for the prices of that hour. Listings and separate sale prices come from the
+  item's own page, which the service downloads for the busiest deals first and again after 6 hours. Until then the page shows the two lowest
+  asks and hourly averages.
+- Each message in Settings has buttons for the parameters it can use: {item}, {offer}, {ask} and {seller}. Click one to insert it, hover over it
+  to see what it stands for. None are required.
+- **Appearance** in Settings has ten themes (Ledger, Midnight, Goblin, Warchief, Stormwind, Arcane, Frost, High contrast, Parchment, Daylight),
+  an accent color that can follow your class, row spacing and window opacity. Changes apply at once, also to reply alerts and graphs.
+- Click the auction house name at the top to pick another one that your service downloads.
+- Lists have a scrollbar you can drag. The mouse wheel works too.
+- **Reset hidden items** and **Clear do-not-contact list** in Settings, General, ask for a second click.
+- **Window size** in Appearance makes the window, reply alerts and graphs smaller or larger, from 50% to 200%. It stops at the largest size
+  that fits your screen.
+- The small coin button on screen opens the window on Chats, and closes it again. Drag it anywhere; it stays there. Hide or show it in Settings.
+- WoW only reads addon files while loading. New prices appear after **Reload prices** or a login.
+- The checkbox above the list checks or unchecks every deal, also those you have to scroll to. **Whisper checked items** then works through
+  them, best deals first, using live prices. It never offers more than the list showed when you clicked, and skips items that are no longer a
+  good deal. Keep the auction house open. If you stop it, the items it has not finished stay checked.
+- Whispers go out 2 seconds apart, once per seller every 6 hours. Change the 6 hours with **Whisper cooldown** in Settings, for
+  example `30m`, `12h` or `0` for no wait. Offline sellers can be retried.
+- When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.
+  Hover over one to read the message before sending it.
+- Chats lists only sellers who have replied. Offers without a reply stay out of the list, also when you search.
+- The line under a seller's name shows their zone, from a `/who` lookup when you open the chat or send a message. Click it to look again.
+  WoW allows one lookup every few seconds, and only after a click or key press.
+- Close a chat with the x on its row, or **Close old chats** for everything without activity for 24 hours. Nothing is sent.
+  Unread replies and agreed deals stay open. Closed chats move to the **Closed** tab, where you can reopen them, and a new reply brings one back.
+- COD mail and trades are compared with what you agreed. A mismatch prints a warning.
+- Sales, expired and cancelled auctions are recorded when you open your mailbox. Open it before other addons empty it, or at least once every 30 days.
+- A sale is matched to your oldest unsold purchase of that item. Sales without a purchase are listed but not counted as profit.
+- Resale values are estimates from public listings, not guarantees.
+
+## Service
+
+Settings are in `%ProgramData%\ThriftyJenkins\config.ini`, and the log is `service.log` beside it.
+It checks for new snapshots every 10 minutes (`poll=` in seconds); the source publishes about once an hour.
+Every check is logged, including those that find no new prices.
+After a new snapshot it also fetches the past week of prices, sales and listed counts for every item with missing hours, about one item
+per second, likely deals first. That covers the first install and any time the PC was off or asleep, even for an hour. It keeps going until
+nothing is missing, also after a restart, and picks up new snapshots in between. For a whole auction house that takes 2 to 3 hours, with
+the likely deals done in the first 40 minutes or so. The source keeps one week, so that is as far back as it goes.
+When nothing is missing, it refreshes the current listings of up to 200 likely deals per snapshot, those over 6 hours old.
+`backfill=` in `config.ini` sets how many items it fetches between checks for new prices (200); 0 turns all of this off.
+It runs as LocalService and can write only to its own folder and the addon's `Data` folder.
+
+## Development
+
+`python tests/run.py <folder with lupa> [snapshot.lua]` runs the addon against a fake WoW client.
+Add `--shots <folder>` to write the layout of every page; `tests/draw.ps1` turns one into a picture.
+Colors live only in `Theme.lua`. To add a theme, add a row to `S.themes`; the tests check that its text can be read.
