@@ -1,5 +1,5 @@
-# Checks every push and pull request. A push to main also publishes a release when the version in
-# addon/ThriftyJenkins/ThriftyJenkins.toc does not have one yet. Installed services then update themselves.
+# Checks every push and pull request. A push to main also publishes a release, and installed services then update themselves.
+# Its version comes from the date and number of the commit, see version.sh.
 name: CI
 on:
   push:
@@ -15,6 +15,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        run: |
+          version=$(bash .github/version.sh)
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -23,6 +36,7 @@ jobs:
       - run: luacheck addon
 
   test:
+    needs: version
     # Windows PowerShell and the C# compiler in Windows, the same as on a player's PC.
     runs-on: windows-latest
     defaults:
@@ -37,7 +51,7 @@ jobs:
       - name: Test the addon
         run: python tests/run.py
       - name: Package
-        run: .\service\Package.ps1 -Output dist
+        run: .\service\Package.ps1 -Output dist -Version '${{ needs.version.outputs.version }}'
       - name: Test the packaged addon
         run: |
           Expand-Archive (Get-Item dist\*.zip).FullName "$env:RUNNER_TEMP\package"
@@ -69,7 +83,13 @@ jobs:
           version=$(sed -n 's/^version=//p' dist/update.txt)
           published=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
           if grep -qxF "v$version" <<<"$published"; then
-            echo "v$version is already released. Raise the version in ThriftyJenkins.toc to publish a new one." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "v$version is already released." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Running an old commit again must not make it the latest release.
+          highest=$(printf '%s\n' "v$version" "$published" | sort -V | tail -n 1)
+          if [ "$highest" != "v$version" ]; then
+            echo "$highest is newer than v$version, so nothing is published." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh release create "v$version" dist/*.zip dist/update.txt --target "$GITHUB_SHA" --title "Thrifty Jenkins $version" --generate-notes --latest

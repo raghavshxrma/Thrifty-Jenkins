@@ -95,10 +95,13 @@ them to update again. `updates=off` in `config.ini` also turns updates off, what
 Add `--shots <folder>` to write the layout of every page; `tests/draw.ps1` turns one into a picture.
 Add `--addon <folder>` to test another copy of the addon.
 `luacheck addon` finds misspelled names. A new WoW function has to be added to `.luacheckrc`.
-`service/Package.ps1 -Output dist` makes the files of a release, and `tests/update.ps1 -Package dist` updates an old installation with them
+`service/Package.ps1 -Output dist -Version 2026.1226.5` makes the files of a release, and `tests/update.ps1 -Package dist` updates an old installation with them
 in a temporary folder. Both need Windows, but no administrator rights.
 
-GitHub Actions runs all of this for every pull request and push to `main`. **To release, raise `## Version` in `ThriftyJenkins.toc` and push
-to `main`.** If the checks pass, that version is published and every installed service picks it up. Pushes that keep the version publish nothing.
+GitHub Actions runs all of this for every pull request and push to `main`. **Every push to `main` that passes
+the checks is released**, and every installed service picks it up. There is no version to raise: `.github/version.sh` makes it from the git history.
+`2026.1226.5` is the 5th commit of December 26, 2026 (UTC), so a commit always gets the same version. Commits pushed together make one release,
+with the version of the last. `ThriftyJenkins.toc` stays at `0.0.0`. An installation from source therefore updates itself to the latest release,
+unless `config.ini` has `updates=off`.
 
 Colors live only in `Theme.lua`. To add a theme, add a row to `S.themes`; the tests check that its text can be read.

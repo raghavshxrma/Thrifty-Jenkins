@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Thrifty Jenkins
 ## Notes: Find flips, whisper every seller an offer, manage the replies, relist what you bought.
-## Version: 1.1.0
+## Version: 0.0.0
 ## SavedVariables: ThriftyJenkinsDB
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## AddonCompartmentFunc: ThriftyJenkins_Toggle
