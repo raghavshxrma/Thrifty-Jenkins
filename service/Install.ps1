@@ -107,6 +107,12 @@ try {
         & icacls.exe $d /grant '*S-1-5-19:(OI)(CI)M' /T /Q | Out-Null
         if ($LASTEXITCODE -ne 0) {throw "Could not give the service access to $d."}
     }
+    # The addon's settings, which say whether to install updates. Only needed where Users may not read the game's folder.
+    $accounts=Join-Path $client 'WTF\Account'
+    if (Test-Path -LiteralPath $accounts) {
+        & icacls.exe $accounts /grant '*S-1-5-19:(OI)(CI)RX' /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {throw "Could not give the service access to $accounts."}
+    }
     [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'"') -DisplayName 'Thrifty Jenkins market data' -Description 'Keeps auction prices and the Thrifty Jenkins addon current.' -StartupType Automatic)
     & sc.exe config $service start= delayed-auto obj= 'NT AUTHORITY\LocalService' | Out-Null
     if ($LASTEXITCODE -ne 0) {Remove-Existing;throw 'Windows could not set up the service account.'}

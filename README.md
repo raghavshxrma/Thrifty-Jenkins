@@ -84,7 +84,10 @@ It runs as LocalService and can write only to its own folders and the addon's fo
 Every 10 minutes the service looks for a new [release](https://github.com/raghavshxrma/Thrifty-Jenkins/releases), checks the download
 against its SHA-256 and installs it: first the addon, then the service, which starts again within a minute or so. While WoW is open it
 waits, and installs the update soon after you close it, usually within 15 seconds. Prices and settings are kept.
-`updates=off` in `config.ini` turns this off. `service.log` says what was installed, or why not.
+
+To stay on the version you have, uncheck **Enable Auto-Update** in Settings, General. It is on by default. The service sees a change once WoW
+saves it, when you log out or reload. If you play on several game accounts, unchecking it on one is enough, and it has to be checked on all of
+them to update again. `updates=off` in `config.ini` also turns updates off, whatever the addon says. `service.log` says what was installed, or why not.
 
 ## Development
 

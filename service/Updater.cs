@@ -55,6 +55,7 @@ namespace ThriftyJenkins
             if (!c.Updates) { files = null; return false; }
             Healthy = true;
             string addon = Path.GetDirectoryName(c.DataDir.TrimEnd('\\', '/'));
+            if (!Allowed(addon)) return false;
             if (DateTime.UtcNow >= next)
             {
                 next = DateTime.UtcNow.AddMinutes(10);
@@ -71,6 +72,47 @@ namespace ThriftyJenkins
                 log("Updates: could not install " + ready + ". " + e.Message);
                 return false;
             }
+        }
+
+        // False when "Enable Auto-Update" is off in the addon, or when that cannot be found out.
+        bool Allowed(string addon)
+        {
+            try
+            {
+                if (!TurnedOff(addon)) return true;
+                files = null;
+                Note("Updates: turned off in the addon's settings");
+            }
+            catch (Exception e)
+            {
+                Healthy = false;
+                Note("Updates: could not read the addon's settings, so nothing is installed. Running Install.cmd again may help. " + e.Message);
+            }
+            return false;
+        }
+
+        // An addon cannot write files, but WoW saves its settings for each game account at logout and reload.
+        // This installation serves all accounts, so one that turned updates off is enough.
+        static bool TurnedOff(string addon)
+        {
+            string accounts = Path.GetFullPath(Path.Combine(addon, "..", "..", "..", "WTF", "Account"));
+            string[] folders;
+            try { folders = Directory.GetDirectories(accounts); }
+            catch (DirectoryNotFoundException) { return false; } // nobody has played yet
+            foreach (string folder in folders)
+            {
+                try
+                {
+                    using (FileStream f = new FileStream(Path.Combine(folder, "SavedVariables", "ThriftyJenkins.lua"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (StreamReader r = new StreamReader(f))
+                        // WoW writes one value per line and escapes quotes inside texts, so a chat message cannot look like this.
+                        for (string line; (line = r.ReadLine()) != null; )
+                            if (Regex.IsMatch(line, @"^\s*\[""autoUpdate""\]\s*=\s*false\b")) return true;
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+            }
+            return false;
         }
 
         // The same news every 10 minutes is logged once.
@@ -188,6 +230,8 @@ namespace ThriftyJenkins
                 told = true;
                 return false;
             }
+            // WoW saves the settings while it closes, which may have been after Check read them.
+            if (!Allowed(addon)) return false;
             if (ready > AddonVersion(addon))
             {
                 foreach (KeyValuePair<string, byte[]> f in files)

@@ -203,15 +203,17 @@ function S.buildSettings(p)
     end
 
     local function general(f)
-        local card=panel(f,X,-10,WIDE,158)
+        local card=panel(f,X,-10,WIDE,185)
         text(card,16,-14,300,"Behavior","head","M")
         for i,c in ipairs({{"Open with the auction house","autoOpen"},{"Play a sound when a seller replies","sound"},
-            {"Show the 7 day graph when hovering over an item","hoverChart"},{"Show the on-screen button that opens and closes this window","launcher"}}) do
+            {"Show the 7 day graph when hovering over an item","hoverChart"},{"Show the on-screen button that opens and closes this window","launcher"},
+            {"Enable Auto-Update","autoUpdate",{"The Thrifty Jenkins service installs new versions while WoW is closed.","A change counts once WoW saves it: when you log out or reload."}}}) do
             local b=U.check(card,16,-44-(i-1)*27,c[1],400,function(on) S.set[c[2]]=on;if c[2]=="launcher" then S.drawLauncher() end end)
             b.settingKey=c[2]
+            if c[3] then hint(b,c[1],function() return c[3] end) end
             boxes[#boxes+1]=function() b:SetChecked(S.set[c[2]]) end
         end
-        card=panel(f,X,-176,WIDE,120)
+        card=panel(f,X,-203,WIDE,120)
         text(card,16,-14,300,"Clean up","head","M")
         -- Asks once more, because what it clears cannot be brought back.
         local function clear(y,label,note,list,run)

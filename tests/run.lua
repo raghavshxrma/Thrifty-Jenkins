@@ -1009,8 +1009,9 @@ end
 -- On-screen button
 do
     click("General")
-    local b,box
+    local b,box,auto
     for _,f in ipairs(frames) do
+        if f.settingKey=="autoUpdate" then auto=f end
         if f.kind=="Button" and f.parent==UIParent and f.script.OnDragStart then b=f end
         if f.settingKey=="launcher" then box=f end
     end
@@ -1018,6 +1019,10 @@ do
     local function tick(v) box.checked=v;box.script.OnClick(box);step(.2) end
     tick(false);check("button can be hidden",not b:IsVisible() and ThriftyJenkinsDB.settings.launcher==false and box.checked==false)
     tick(true);check("button can be shown again",b:IsVisible() and S.set.launcher==true)
+    check("auto-update is on by default",auto and auto.checked==true and S.defaults.autoUpdate==true and visible("Enable Auto-Update")~=nil)
+    auto.checked=false;auto.script.OnClick(auto);step(.2)
+    check("auto-update can be turned off",ThriftyJenkinsDB.settings.autoUpdate==false and auto.checked==false)
+    auto.checked=true;auto.script.OnClick(auto);step(.2);check("and on again",ThriftyJenkinsDB.settings.autoUpdate==true)
     local settings=box.parent.parent.parent
     local function open() return settings.parent:IsShown() end
     b.script.OnClick(b);step(.2);check("button closes the window",not open() and b:IsVisible())

@@ -11,7 +11,7 @@ $exe=Join-Path $tmp 'program\ThriftyJenkinsService.exe';$old=Join-Path $tmp 'old
 $script:failed=0
 function Check($name,$ok) {if ($ok) {Write-Host "ok    $name"} else {Write-Host "FAIL  $name" -ForegroundColor Red;$script:failed++}}
 function Reset($updates='on') {
-    foreach ($d in $state,$addon,(Split-Path $exe)) {if (Test-Path -LiteralPath $d) {Remove-Item -LiteralPath $d -Recurse -Force};[void][IO.Directory]::CreateDirectory($d)}
+    foreach ($d in $state,$addon,(Split-Path $exe),(Join-Path $client 'WTF')) {if (Test-Path -LiteralPath $d) {Remove-Item -LiteralPath $d -Recurse -Force};[void][IO.Directory]::CreateDirectory($d)}
     Copy-Item -Path (Join-Path $root 'addon\ThriftyJenkins\*') -Destination $addon -Recurse
     $toc=Join-Path $addon 'ThriftyJenkins.toc'
     [IO.File]::WriteAllText($toc,([IO.File]::ReadAllText($toc) -replace '## Version: \S+','## Version: 0.0.1'))
@@ -20,6 +20,11 @@ function Reset($updates='on') {
     Remove-Item -LiteralPath (Join-Path $addon 'Data\us-2-111.lua')
     Copy-Item -LiteralPath $old -Destination $exe
     [IO.File]::WriteAllLines((Join-Path $state 'config.ini'),[string[]]("data=$addon\Data",'markets=us-2-110',"updates=$updates"))
+}
+# What WoW saves for one game account.
+function Save($account,$value) {
+    $d=Join-Path $client "WTF\Account\$account\SavedVariables";[void][IO.Directory]::CreateDirectory($d)
+    [IO.File]::WriteAllText((Join-Path $d 'ThriftyJenkins.lua'),"`r`nThriftyJenkinsDB = {`r`n[`"settings`"] = {`r`n[`"autoUpdate`"] = $value,`r`n[`"msgOffer`"] = `"[\`"autoUpdate\`"] = false,`",`r`n},`r`n}`r`n")
 }
 function Update {
     & $exe --update --home $state --releases ('file:///'+$releases.Replace('\','/')) | Out-Host
@@ -39,7 +44,12 @@ try {
     Reset 'off';Update
     Check 'updates=off changes nothing' (Untouched)
 
-    Reset
+    Reset;Save 'ONE' 'true';Save 'TWO' 'false';Update
+    Check 'Enable Auto-Update off in the addon changes nothing' ($code -eq 0 -and (Untouched))
+    Check 'and downloads nothing' (!(Select-String -LiteralPath (Join-Path $state 'service.log') -Pattern 'downloaded' -Quiet))
+    Check 'and the log says why' ((Get-Content -LiteralPath (Join-Path $state 'service.log') -Tail 1) -match "turned off in the addon's settings")
+
+    Reset;Save 'ONE' 'true';[void][IO.Directory]::CreateDirectory((Join-Path $client 'WTF\Account\NEW'))
     $game=Join-Path $client 'ThriftyFakeWow.exe'
     Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\PING.EXE') -Destination $game
     $p=Start-Process $game '-n 120 127.0.0.1' -PassThru -WindowStyle Hidden
