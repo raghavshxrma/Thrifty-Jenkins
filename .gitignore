@@ -4,6 +4,9 @@
 /service/bin/
 /service/obj/
 
+# Release files (service/Package.ps1)
+/dist/
+
 # Service state, if copied here from %ProgramData%\ThriftyJenkins
 /config.ini
 /service/config.ini

@@ -220,6 +220,7 @@ function GetTradeTargetItemInfo(s) if s==1 then return tradeBox.name,1,1 end end
 function GetPlayerTradeMoney() return tradeBox.gold end
 
 -- Load ----------------------------------------------------------------------
+C_AddOns={GetAddOnMetadata=function(name,field) return READ(ROOT.."/"..name..".toc"):match("## "..field..": ([^\r\n]+)") end}
 local S={}
 local function load(file) local f=assert(loadstring(READ(ROOT.."/"..file),file));f("ThriftyJenkins",S) end
 local toc={}
@@ -987,6 +988,8 @@ do
     if SHOT then drawPage(SHOT("empty")) end
     click("Open limits");check("and leads to the limits",visible("What counts as a good deal")~=nil and visible("0 deals shown")~=nil)
     S.set.minROI=S.defaults.minROI;S.rerank();step(.2)
+    check("version and date in settings",visible("Version "..S.version)~=nil and visible(S.released and "Released "..S.released or "Not a release")~=nil,S.version)
+    check("version is the one in the toc",S.version==C_AddOns.GetAddOnMetadata("ThriftyJenkins","Version"),S.version)
     -- Clearing asks twice
     local blocked=S.db.blocked;S.db.blocked={x="X"}
     click("General");click("Clear do-not-contact list (1)");check("clearing asks first",S.db.blocked.x~=nil and visible("Click again to clear 1")~=nil)

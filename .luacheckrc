@@ -1,0 +1,21 @@
+-- For luacheck. The main point is to catch misspelled names: everything the addon uses from WoW is listed here.
+std="lua51"
+max_line_length=false
+-- Unused loop values and arguments, and a local with the name of an outer one, are fine.
+ignore={"211/_","211/err","212","431"}
+globals={"ThriftyJenkinsDB","ThriftyJenkins_Toggle","SlashCmdList","SLASH_THRIFTYJENKINS1","SLASH_THRIFTYJENKINS2"}
+read_globals={
+    "ATTACHMENTS_MAX_RECEIVE", "AUCTION_DURATION_ONE", "AUCTION_DURATION_THREE", "AUCTION_DURATION_TWO",
+    "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT", "CHAT_IGNORED", "CUSTOM_CLASS_COLORS",
+    "C_AddOns", "C_AuctionHouse", "C_ChatInfo", "C_Container", "C_FriendList", "C_Item", "C_PartyInfo",
+    "C_UI", "CreateFont", "CreateFrame", "ERR_CHAT_PLAYER_NOT_FOUND_S", "ERR_TRADE_COMPLETE", "Enum",
+    "GameTooltip", "GetAddOnMetadata", "GetCurrentRegion", "GetCursorPosition", "GetFramesRegisteredForEvent",
+    "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxItemLink", "GetInboxNumItems",
+    "GetItemInfo", "GetItemInfoInstant", "GetMoney", "GetNormalizedRealmName", "GetPlayerTradeMoney",
+    "GetRealmName", "GetServerTime", "GetTime", "GetTradePlayerItemLink", "GetTradeTargetItemInfo",
+    "GetTradeTargetItemLink", "ITEM_QUALITY_COLORS", "InviteUnit", "ItemLocation", "ItemRefShoppingTooltip1",
+    "ItemRefShoppingTooltip2", "ItemRefTooltip", "MAX_TRADABLE_ITEMS", "NUM_BAG_SLOTS", "PlaySound",
+    "RAID_CLASS_COLORS", "ReloadUI", "SOUNDKIT", "ShoppingTooltip1", "ShoppingTooltip2", "ShoppingTooltip3",
+    "TakeInboxItem", "TooltipDataProcessor", "UIParent", "UISpecialFrames", "UnitClass", "UnitFactionGroup",
+    "UnitGUID", "UnitName", "date", "hooksecurefunc", "issecretvalue", "time",
+}

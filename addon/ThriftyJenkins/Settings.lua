@@ -243,6 +243,8 @@ function S.buildSettings(p)
     -- Sections
     local side=panel(p,1,0,182,U.PAGE-1,"side",false)
     U.rect(side,181,0,1,U.PAGE-1,"line")
+    text(side,20,-(U.PAGE-46),146,"Version "..S.version,"text")
+    text(side,20,-(U.PAGE-28),146,S.released and "Released "..S.released or "Not a release","muted")
     local parts={}
     for i,s in ipairs({{"Deal limits",dealLimits},{"Offers",offers},{"Messages",messages},{"Appearance",appearance},{"General",general}}) do
         local f=CreateFrame("Frame",nil,p);f:SetPoint("TOPLEFT",0,0);f:SetSize(U.W,U.PAGE);f:Hide()

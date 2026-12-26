@@ -75,25 +75,39 @@ try {
     $addon=Join-Path $client 'Interface\AddOns\ThriftyJenkins'
     $data=Join-Path $addon 'Data'
     [void][IO.Directory]::CreateDirectory($data)
-    Get-ChildItem -LiteralPath $source -File | Copy-Item -Destination $addon -Force
-    foreach ($f in Get-ChildItem -LiteralPath (Join-Path $source 'Data') -File) {
-        $to=Join-Path $data $f.Name
-        if (!(Test-Path -LiteralPath $to)) {Copy-Item -LiteralPath $f.FullName -Destination $to}
+    # Resolve-Path keeps the .. on network paths such as \\wsl.localhost, and the names below are cut by length.
+    $source=[IO.Path]::GetFullPath($source)
+    foreach ($f in Get-ChildItem -LiteralPath $source -File -Recurse) {
+        $name=$f.FullName.Substring($source.Length+1)
+        $to=Join-Path $addon $name
+        if ($name -like 'Data\*' -and (Test-Path -LiteralPath $to)) {continue}
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $to))
+        Copy-Item -LiteralPath $f.FullName -Destination $to -Force
     }
 
-    # 4. Service. It runs as LocalService, which may only write its own state and the price files.
+    # 4. Service. It runs as LocalService, which may only write its own state, its program and the addon.
     Remove-Existing
     [void][IO.Directory]::CreateDirectory($program)
     [void][IO.Directory]::CreateDirectory($state)
     $exe=Join-Path $program 'ThriftyJenkinsService.exe'
-    & (Join-Path $PSScriptRoot 'Build.ps1') -Output $exe
-    [IO.File]::WriteAllLines((Join-Path $state 'config.ini'),[string[]]@(
-        '# Restart the ThriftyJenkins service after editing.',"data=$data","markets=$($keys -join ',')",'poll=600'))
+    # A release has the compiled service. A copy of the source does not.
+    $built=Join-Path $PSScriptRoot 'ThriftyJenkinsService.exe'
+    if (Test-Path -LiteralPath $built) {Copy-Item -LiteralPath $built -Destination $exe -Force;Unblock-File -LiteralPath $exe}
+    else {& (Join-Path $PSScriptRoot 'Build.ps1') -Output $exe}
+    # Settings changed by hand are kept.
+    $config=Join-Path $state 'config.ini'
+    $kept=@(Get-Content -LiteralPath $config -ErrorAction SilentlyContinue | Where-Object {$_ -match '^\s*(poll|backfill|updates)\s*='})
+    foreach ($default in 'poll=600','updates=on') {if (!($kept -match ('^\s*'+$default.Split('=')[0]+'\s*='))) {$kept+=$default}}
+    [IO.File]::WriteAllLines($config,[string[]](@(
+        '# Restart the ThriftyJenkins service after editing.',"data=$data","markets=$($keys -join ',')")+$kept))
     & icacls.exe $state /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
     if ($LASTEXITCODE -ne 0) {throw 'Could not set permissions on the state folder.'}
-    & icacls.exe $data /grant '*S-1-5-19:(OI)(CI)M' /T /Q | Out-Null
-    if ($LASTEXITCODE -ne 0) {throw 'Could not give the service access to the addon Data folder.'}
-    [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'"') -DisplayName 'Thrifty Jenkins market data' -Description 'Keeps auction prices current for the Thrifty Jenkins addon.' -StartupType Automatic)
+    # Updates replace the addon's files and the program itself.
+    foreach ($d in $addon,$program) {
+        & icacls.exe $d /grant '*S-1-5-19:(OI)(CI)M' /T /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {throw "Could not give the service access to $d."}
+    }
+    [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'"') -DisplayName 'Thrifty Jenkins market data' -Description 'Keeps auction prices and the Thrifty Jenkins addon current.' -StartupType Automatic)
     & sc.exe config $service start= delayed-auto obj= 'NT AUTHORITY\LocalService' | Out-Null
     if ($LASTEXITCODE -ne 0) {Remove-Existing;throw 'Windows could not set up the service account.'}
     & sc.exe failure $service reset= 86400 actions= restart/60000/restart/300000/restart/900000 | Out-Null

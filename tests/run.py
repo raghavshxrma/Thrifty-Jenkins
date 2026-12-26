@@ -1,11 +1,16 @@
 """Runs tests/run.lua in Lua 5.1. Needs the lupa package. Usage: run.py [lupa-dir] [snapshot.lua or -] [chats.tsv] [history.tsv] [graph.tsv] [settings.tsv] [tidy.tsv] [deals.tsv] [market.tsv]
-Add --shots DIR to write every page, in several themes, as DIR/<page>.tsv.
+Add --shots DIR to write every page, in several themes, as DIR/<page>.tsv. Add --addon DIR to test another copy, such as a packaged one.
 The .tsv files describe the Deals, Chats, History and Settings pages and the hover graph; draw.ps1 turns one into a picture."""
 import pathlib, sys
 shots, shot_dir = {}, None
 if '--shots' in sys.argv:
     at = sys.argv.index('--shots')
     shot_dir = pathlib.Path(sys.argv[at + 1])
+    del sys.argv[at:at + 2]
+addon = pathlib.Path(__file__).resolve().parent.parent / 'addon' / 'ThriftyJenkins'
+if '--addon' in sys.argv:
+    at = sys.argv.index('--addon')
+    addon = pathlib.Path(sys.argv[at + 1])
     del sys.argv[at:at + 2]
 if len(sys.argv) > 1: sys.path.insert(0, sys.argv[1])
 from lupa import lua51
@@ -14,7 +19,7 @@ lua = lua51.LuaRuntime(unpack_returned_tuples=True)
 g = lua.globals()
 g.REPORT = print
 g.READ = lambda p: pathlib.Path(p).read_text(encoding='utf-8')
-g.ROOT = str(here.parent / 'addon' / 'ThriftyJenkins')
+g.ROOT = str(addon)
 dump = []
 if len(sys.argv) > 3: g.DUMP = dump.append
 if len(sys.argv) > 2 and sys.argv[2] != '-': g.SNAPSHOT = pathlib.Path(sys.argv[2]).read_text(encoding='utf-8')

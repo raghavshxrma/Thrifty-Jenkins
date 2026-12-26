@@ -4,13 +4,15 @@ Find flips, whisper every seller an offer, manage the replies, relist what you b
 
 ## Install
 
-1. Copy this folder to a Windows drive and double-click `Install.cmd`.
+1. Download the zip of the [latest release](https://github.com/raghavshxrma/Thrifty-Jenkins/releases/latest), extract it and double-click `Install.cmd`.
 2. Approve the Windows prompt and pick your auction houses by number.
 3. Restart WoW once, then type `/thrifty` or open the auction house.
 
 The installer copies the addon into `_forever_\Interface\AddOns\ThriftyJenkins` and starts a Windows
 service called "Thrifty Jenkins market data". Run `Install.cmd` again to change auction houses.
 `Uninstall.cmd` removes the service.
+
+Later versions install themselves, see [Updates](#updates). Versions before 1.1.0 cannot do that: run the new `Install.cmd` once.
 
 ## Use
 
@@ -20,7 +22,7 @@ service called "Thrifty Jenkins market data". Run `Install.cmd` again to change 
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
 | Sell | Bought items are priced against live listings. Click **List** once per item. |
 | History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. |
-| Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. |
+| Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
@@ -75,10 +77,25 @@ nothing is missing, also after a restart, and picks up new snapshots in between.
 the likely deals done in the first 40 minutes or so. The source keeps one week, so that is as far back as it goes.
 When nothing is missing, it refreshes the current listings of up to 200 likely deals per snapshot, those over 6 hours old.
 `backfill=` in `config.ini` sets how many items it fetches between checks for new prices (200); 0 turns all of this off.
-It runs as LocalService and can write only to its own folder and the addon's `Data` folder.
+It runs as LocalService and can write only to its own folders and the addon's folder.
+
+### Updates
+
+Every 10 minutes the service looks for a new [release](https://github.com/raghavshxrma/Thrifty-Jenkins/releases), checks the download
+against its SHA-256 and installs it: first the addon, then the service, which starts again within a minute or so. While WoW is open it
+waits, and installs the update soon after you close it, usually within 15 seconds. Prices and settings are kept.
+`updates=off` in `config.ini` turns this off. `service.log` says what was installed, or why not.
 
 ## Development
 
 `python tests/run.py <folder with lupa> [snapshot.lua]` runs the addon against a fake WoW client.
 Add `--shots <folder>` to write the layout of every page; `tests/draw.ps1` turns one into a picture.
+Add `--addon <folder>` to test another copy of the addon.
+`luacheck addon` finds misspelled names. A new WoW function has to be added to `.luacheckrc`.
+`service/Package.ps1 -Output dist` makes the files of a release, and `tests/update.ps1 -Package dist` updates an old installation with them
+in a temporary folder. Both need Windows, but no administrator rights.
+
+GitHub Actions runs all of this for every pull request and push to `main`. **To release, raise `## Version` in `ThriftyJenkins.toc` and push
+to `main`.** If the checks pass, that version is published and every installed service picks it up. Pushes that keep the version publish nothing.
+
 Colors live only in `Theme.lua`. To add a theme, add a row to `S.themes`; the tests check that its text can be read.

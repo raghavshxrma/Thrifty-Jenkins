@@ -21,6 +21,7 @@ namespace ThriftyJenkins
         public List<string> Markets = new List<string>();
         public int PollSeconds = 600;
         public int Backfill = 200; // item histories fetched between two checks for new prices, 0 turns it off
+        public bool Updates = true; // install new releases
 
         static readonly Regex Key = new Regex("^(us|eu)-2-(110|111|113|114|116|117|119|120|121|123|124|125)$");
 
@@ -43,6 +44,7 @@ namespace ThriftyJenkins
                     int n;
                     if (int.TryParse(value, out n)) c.Backfill = Math.Max(0, Math.Min(500, n));
                 }
+                else if (name == "updates") c.Updates = !Regex.IsMatch(value, "^(0|off|no|false)$", RegexOptions.IgnoreCase);
                 else if (name == "markets")
                     foreach (string k in value.Split(','))
                     {
@@ -840,15 +842,31 @@ namespace ThriftyJenkins
         void Run()
         {
             Worker w = new Worker(home);
-            w.Log("Service started");
+            Updater u = new Updater(w.Log);
+            w.Log("Service " + Updater.Current + " started");
             while (true)
             {
+                Update(w, u);
                 int wait = 300;
                 try { wait = w.Pass(stop); }
                 catch (Exception e) { w.Log("Unexpected: " + e.Message); }
-                if (stop.WaitOne(TimeSpan.FromSeconds(wait))) break;
+                DateTime until = DateTime.UtcNow.AddSeconds(wait);
+                bool stopped;
+                // A downloaded update goes in soon after WoW closes, not at the next pass.
+                while (!(stopped = stop.WaitOne(TimeSpan.FromSeconds(u.Waiting ? Math.Min(15, wait) : wait))) && u.Waiting && DateTime.UtcNow < until) Update(w, u);
+                if (stopped) break;
             }
             w.Log("Service stopped");
+        }
+
+        void Update(Worker w, Updater u)
+        {
+            try { if (!u.Check(Path.Combine(home, "config.ini"))) return; }
+            catch (Exception e) { w.Log("Updates: " + e.Message); return; }
+            // LocalService may not start services. Ending without a word to Windows counts as a failure,
+            // and the recovery actions set by Install.ps1 then start the new program within a minute.
+            w.Log("Restarting to use the new version");
+            Environment.Exit(1);
         }
 
         protected override void OnStop() { stop.Set(); if (thread != null) thread.Join(20000); }
@@ -858,7 +876,18 @@ namespace ThriftyJenkins
         {
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
             string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ThriftyJenkins");
-            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--home") home = args[i + 1];
+            for (int i = 0; i + 1 < args.Length; i++)
+            {
+                if (args[i] == "--home") home = args[i + 1];
+                if (args[i] == "--releases") Updater.Base = args[i + 1];
+            }
+            if (Array.IndexOf(args, "--version") >= 0) { Console.WriteLine(Updater.Current); return 0; }
+            if (Array.IndexOf(args, "--update") >= 0)
+            {
+                Updater u = new Updater(new Worker(home).Log);
+                u.Check(Path.Combine(home, "config.ini"));
+                return u.Healthy ? 0 : 1;
+            }
             if (Array.IndexOf(args, "--once") >= 0)
             {
                 Worker w = new Worker(home);
