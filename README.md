@@ -31,7 +31,8 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - 3D low, 7D low and 7D avg use the lowest ask of each hour. Gray means the service does not know that many days yet.
 - **Your sales** in Deals is how many of that item this character has sold and the average profit on each, from History.
 - Deals whose price is falling (last 2 days against the days before) rank lower the steeper the drop. From 10% down, 7D avg is red.
-- Hover over an item in any list for the original addon's 7 day graph: hourly sale price, units sold and units listed. An item whose
+- Hover over an item in any list for the original addon's 7 day graph: hourly sale price, units sold and units listed. It opens to the left
+  of the window, or away from the row under your cursor when there is no room beside the window. An item whose
   history the service has not downloaded yet shows its lowest asks of the last 24 hours instead. At the auction house
   it also appears beside item tooltips, bags included. It can be turned off in Settings.
 - **Market** at the end of a deal opens its market snapshot, like in the original addon: the 7 day graph, every listed price with its units,

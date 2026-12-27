@@ -332,21 +332,40 @@ local function render(f,id,name)
     f.profit:SetText(text)
 end
 
--- Beside every open item tooltip, on the side with room, or beside the cursor when there is none.
 local function clamp(v,a,b) return math.max(a,math.min(v,b)) end
+-- Left, right, bottom and top of a visible frame, in the units of the screen. Nil when it has no place yet.
+local function edges(t)
+    if not t or not t:IsVisible() then return end
+    local x,y,w,h=t:GetRect()
+    x,y,w,h=S.plain(x),S.plain(y),S.plain(w),S.plain(h)
+    if not x or not y or not w or not h or w<=0 or h<=0 then return end
+    local ratio=t:GetEffectiveScale()/UIParent:GetEffectiveScale()
+    return x*ratio,(x+w)*ratio,y*ratio,(y+h)*ratio
+end
+-- For a row of our window: left of the window, smaller if it has to be. Right of it when only that side has room.
+-- With no room on either side it covers the left of the window, but never the row under the cursor.
+local SMALLEST=.5
+local function besideWindow(size,w,h,margin,gap)
+    local left,right,_,top=edges(S.window)
+    local low,high=select(3,edges(owner.chartRow or owner))
+    if not left or not low then return end
+    local l,r=math.min(size,(left-gap-margin)/W),math.min(size,(w-margin-right-gap)/W)
+    if l>=SMALLEST then return left-gap-W*l,top-H*l,l end
+    if r>=SMALLEST then return right+gap,top-H*r,r end
+    local below,above=low-gap-margin,h-margin-high-gap
+    size=math.min(size,math.max(below,above)/H)
+    if size<=0 then return end
+    return margin,below>=above and low-gap-H*size or high+gap,size
+end
+-- For an item tooltip: beside every open one, on the side with room, or beside the cursor when there is none.
 local function place(f)
     local scale=UIParent:GetEffectiveScale()
     local w,h=UIParent:GetWidth(),UIParent:GetHeight()
     local margin,gap=8,16
     local left,right,bottom,top
     local function include(t)
-        if not t or not t:IsVisible() then return end
-        local x,y,tw,th=t:GetRect()
-        x,y,tw,th=S.plain(x),S.plain(y),S.plain(tw),S.plain(th)
-        if not x or not y or not tw or not th or tw<=0 or th<=0 then return end
-        local ratio=t:GetEffectiveScale()/scale
-        local l,r,b,u=x*ratio,(x+tw)*ratio,y*ratio,(y+th)*ratio
-        if r<=0 or l>=w or b>=h or u<=0 then return end
+        local l,r,b,u=edges(t)
+        if not l or r<=0 or l>=w or b>=h or u<=0 then return end
         left=math.min(left or l,l);right=math.max(right or r,r)
         bottom=math.min(bottom or b,b);top=math.max(top or u,u)
     end
@@ -359,13 +378,15 @@ local function place(f)
     -- Window size in Settings also sizes the graph, as far as it fits.
     local size=math.min(S.scale()/100,(w-2*margin)/W,(h-2*margin)/H)
     if size<=0 then return end
-    local x,y
-    if right then
+    local x,y,s
+    if owner~=GameTooltip then x,y,s=besideWindow(size,w,h,margin,gap) end
+    if x then size=s
+    elseif right then
         -- Prefer the right side, then the largest unobstructed alternative.
         local best,side=0
         local function fit(which,room,dimension)
-            local s=math.min(size,room/dimension)
-            if s>best then best,side=s,which end
+            local fits=math.min(size,room/dimension)
+            if fits>best then best,side=fits,which end
         end
         fit("right",w-margin-right-gap,W)
         if best<size*.9 then
@@ -422,8 +443,9 @@ function S.showChart(anchor,id,name)
     place(chart)
     chart:Show()
 end
--- item(frame) returns the id and name the frame shows right now.
-function S.bindChart(frame,item)
+-- item(frame) returns the id and name the frame shows right now. A button in a row also gives its row.
+function S.bindChart(frame,item,row)
+    frame.chartRow=row
     frame:SetScript("OnEnter",function(self) S.showChart(self,item(self)) end)
     frame:SetScript("OnLeave",S.hideChart)
     frame:SetScript("OnHide",S.hideChart)

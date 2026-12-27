@@ -1140,6 +1140,35 @@ do
         click("Chats");click("Deals");
         click("Close");d.book=nil;GameTooltip:Show()
     end
+    -- Beside the window, never over the row. Rects are x,y,w,h, with y from the bottom.
+    do
+        local win=S.window
+        local keepW,keepH=UIParent.w,UIParent.h
+        local function hover(part,screen,window,line)
+            UIParent.w,UIParent.h=screen[1],screen[2]
+            win.rect,row.rect,part.rect=window,line,part==row and line or {line[1]+4,line[2]+3,16,16}
+            part.script.OnEnter(part);step(.2)
+            local p,k=graph.point,graph:GetScale()
+            local x,y,w,h=p[4]*k,p[5]*k,graph.w*k,graph.h*k
+            check("row graph on screen",graph:IsVisible() and x>=7.99 and x+w<=screen[1]-7.99 and y>=7.99 and y+h<=screen[2]-7.99,x..","..y)
+            check("row graph clear of the row",x+w<=line[1] or x>=line[1]+line[3] or y>=line[2]+line[4] or y+h<=line[2],x..","..y)
+            part.script.OnLeave(part);check("row graph hides",not graph:IsVisible())
+            return x,y,w,h,k
+        end
+        local x,y,w,h,k=hover(row,{2133,1200},{586,300,960,600},{598,700,900,21})
+        check("graph left of the window",x+w==570 and y+h==900 and k==1,x..","..y..","..k)
+        x,y,w,h,k=hover(row,{1484,834},{484,117,960,600},{496,500,900,21})
+        check("graph shrinks to fit on the left",math.abs(x+w-468)<.01 and k<1 and k>.5,x..","..k)
+        x=hover(row,{1920,1080},{0,240,960,600},{12,700,900,21});check("graph right of a window at the left edge",x==976,x)
+        for _,line in ipairs({{178,560,900,21},{178,180,900,21}}) do
+            for _,part in ipairs({row,row.check,row.action}) do
+                x,y,w,h,k=hover(part,{1484,834},{166,57,1152,720},line)
+                check("no room beside the window: left edge, off the row",x==8 and k==1 and (line[2]>400 and y+h<line[2] or line[2]<400 and y>line[2]+21),x..","..y)
+            end
+        end
+        win.rect,row.rect,row.check.rect,row.action.rect=nil,nil,nil,nil
+        UIParent.w,UIParent.h=keepW,keepH;S.refresh();step(.2)
+    end
     row.script.OnEnter(row)
     S.rebindChart(row,101,"Swift Boots");check("scrolling changes the graph",visible("Min buyout · 24h")~=nil and visible("7-day sales history not loaded")~=nil and visible("50g")~=nil)
     row.script.OnLeave(row);check("graph hides on leave",not graph:IsVisible())

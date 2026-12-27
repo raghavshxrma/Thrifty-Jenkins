@@ -243,10 +243,12 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
         end
         local function shown() if r.entry then return item(r.entry) end end
         if item then S.bindChart(r,shown);r.icon=icon(r,0,0,16) end
+        -- The checkbox and button take the mouse from the row, so they show the graph too.
+        if item and r.check then r.check:SetMotionScriptsWhileDisabled(true);S.bindChart(r.check,shown,r) end
         local last=columns[#columns]
         if last[5] then
             r.action=button(r,width-last[2],0,last[2]-2,last[5][1],function() if r.entry then last[5][2](r.entry) end end,"ghost")
-            if item then S.bindChart(r.action,shown) end
+            if item then S.bindChart(r.action,shown,r) end
         end
         l.rows[i]=r
         return r
@@ -326,6 +328,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             if item and e then
                 S.rebindChart(r,item(e));r.icon.item((item(e)))
                 if r.action then S.rebindChart(r.action,item(e)) end
+                if r.check then S.rebindChart(r.check,item(e)) end
             end
             if e then
                 local on=l.selected and l.selected(e)

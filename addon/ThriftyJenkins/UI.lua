@@ -302,6 +302,7 @@ end
 local closeMenu=function() end
 local function build()
     win=CreateFrame("Frame","ThriftyJenkinsWindow",UIParent,"BackdropTemplate")
+    S.window=win
     win:SetSize(W,H);win:SetPoint("CENTER");win:SetScale(S.scale()/100);win:SetFrameStrata("HIGH");win:SetToplevel(true)
     U.backdrop(win,"bg","line")
     win:EnableMouse(true);win:SetMovable(true);win:SetClampedToScreen(true);win:RegisterForDrag("LeftButton")
