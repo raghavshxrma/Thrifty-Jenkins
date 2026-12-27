@@ -356,7 +356,15 @@ check("ignores item link digits",S.readPrice(itemLink(100).." ok",offer)==nil)
 check("ignores small talk numbers",S.readPrice("back in 5",offer)==nil)
 
 -- Closed auction house --------------------------------------------------------
-SlashCmdList.THRIFTYJENKINS();step(.3)
+do
+    -- An error while the rows are made must not leave the list empty for good.
+    SlashCmdList.THRIFTYJENKINS()
+    local bind,failed=S.bindChart,false
+    S.bindChart=function(...) if not failed then failed=true;error("one bad moment") end return bind(...) end
+    local ok,problem=pcall(step,.3);S.bindChart=bind
+    check("the error is not hidden",failed and not ok and tostring(problem):find("one bad moment")~=nil,problem)
+    step(1.5);check("rows come back after an error",visible("Libram of Focus")~=nil)
+end
 check("window opens",visible("Libram of Focus")~=nil)
 check("deal row click",click("Libram of Focus"))
 check("explains AH needed",visible("Open the auction house to find sellers")~=nil)

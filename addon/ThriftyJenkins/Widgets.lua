@@ -232,6 +232,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
     local bar=scrollbar(card,width+4,-HEAD-2,h-HEAD-6,function(to) l.offset=math.floor(to+.5);l.update() end)
     local function row(i)
         local r=CreateFrame("Button",nil,area)
+        r:Hide() -- until it has an entry
         r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints()
         r.mark=r:CreateTexture(nil,"BORDER");r.mark:SetPoint("TOPLEFT",0,0);S.skin(r.mark,"accent",1)
         local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
@@ -258,7 +259,6 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
     local function layout()
         local tall=S.rowHeight()
         if laid==tall then return end
-        laid=tall
         l.count=math.floor((h-HEAD-2)/tall)
         for i=1,math.max(l.count,#l.rows) do
             local r=l.rows[i] or row(i)
@@ -274,6 +274,8 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             if r.check then r.check:ClearAllPoints();r.check:SetPoint("TOPLEFT",6,-math.floor((tall-17)/2)) end
             if r.action then r.action:SetHeight(tall-1) end
         end
+        -- Last, so that an error above is tried again at the next update instead of leaving the list empty.
+        laid=tall
     end
     -- Sorts a copy, because the original order decides who is whispered and what is listed first.
     local function arrange()
