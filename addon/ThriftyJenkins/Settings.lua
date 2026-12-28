@@ -48,7 +48,7 @@ function S.buildSettings(p)
     local function matches(parent,y)
         local card=panel(parent,X,y,WIDE,40,"soft","accent")
         local t=text(card,16,-14,WIDE-150,"")
-        button(card,WIDE-122,-8,112,"See the deals",function() S.show("Deals") end)
+        button(card,WIDE-122,-8,112,"See the deals",function() S.show("Deals","Deals") end)
         boxes[#boxes+1]=function()
             local age=S.snapshotAge()
             t:SetText(age and age<=86400 and S.hiddenText() or "No current prices, so there is nothing to compare these limits with.")
@@ -62,15 +62,18 @@ function S.buildSettings(p)
             {"Minimum return %","15 is 15s on every 1g you pay.","minROI",number(1,500),tostring},
             {"Minimum sold / day","Higher resells faster.","minSold",number(1,1000),tostring}})
         para(f,X+4,-254,360,40,"Lower numbers show more items. Lowering one never hides a deal.","muted")
-        local card=panel(f,X+384,-60,370,254)
+        local card=panel(f,X+384,-60,370,326)
         text(card,16,-14,330,"Item types to show","head","M")
-        for i,k in ipairs(S.kinds) do
-            local x,y=16+math.floor((i-1)/8)*172,-44-(i-1)%8*25
+        local function kind(k,x,y)
             local b=U.check(card,x,y,k[2],140,function(on) S.setKind(k[1],on) end)
             if k[3] then hint(b,k[2],function() return {k[3]} end) end
             b.kindName=k[1]
             boxes[#boxes+1]=function() b:SetChecked(S.kindOn(k[1])) end
         end
+        for i,k in ipairs(S.kinds) do kind(k,16+math.floor((i-1)/8)*172,-44-(i-1)%8*25) end
+        U.rect(card,16,-246,338,1,"line")
+        for i,k in ipairs(S.tiers) do kind(k,16+(i-1)*172,-258) end
+        para(card,16,-284,338,30,"These show every item of that tier, also when it is over budget, sells slowly or its type is off above.","muted")
     end
 
     local function offers(f)
@@ -203,9 +206,9 @@ function S.buildSettings(p)
     end
 
     local function general(f)
-        local card=panel(f,X,-10,WIDE,185)
+        local card=panel(f,X,-10,WIDE,212)
         text(card,16,-14,300,"Behavior","head","M")
-        for i,c in ipairs({{"Open with the auction house","autoOpen"},{"Play a sound when a seller replies","sound"},
+        for i,c in ipairs({{"Open with the auction house","autoOpen"},{"Close my bags when the auction house opens","closeBags",{"You can still open them yourself afterwards."}},{"Play a sound when a seller replies","sound"},
             {"Show the 7 day graph when hovering over an item","hoverChart"},{"Show the on-screen button that opens and closes this window","launcher"},
             {"Enable Auto-Update","autoUpdate",{"The Thrifty Jenkins service installs new versions while WoW is closed.","A change counts once WoW saves it: when you log out or reload."}}}) do
             local b=U.check(card,16,-44-(i-1)*27,c[1],400,function(on) S.set[c[2]]=on;if c[2]=="launcher" then S.drawLauncher() end end)
@@ -213,7 +216,7 @@ function S.buildSettings(p)
             if c[3] then hint(b,c[1],function() return c[3] end) end
             boxes[#boxes+1]=function() b:SetChecked(S.set[c[2]]) end
         end
-        card=panel(f,X,-203,WIDE,120)
+        card=panel(f,X,-230,WIDE,120)
         text(card,16,-14,300,"Clean up","head","M")
         -- Asks once more, because what it clears cannot be brought back.
         local function clear(y,label,note,list,run)

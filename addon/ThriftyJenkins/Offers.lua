@@ -1,6 +1,7 @@
 -- Offers: find everyone selling an item, then whisper them all with one click, for one item or every checked one.
 local _,S=...
 local GAP=2 -- seconds between whispers
+local NO_PRICE="Enter an offer first."
 
 -- Why this seller should not get an offer, or nil.
 function S.sellerBlock(row,offer)
@@ -12,7 +13,7 @@ function S.sellerBlock(row,offer)
     end
     local t=S.thread(row.seller)
     if t and (t.state=="replied" or t.state=="agreed") then return "Conversation open" end
-    if row.price<=offer then return "Asks less than your offer" end
+    if offer and row.price<=offer then return "Asks less than your offer" end
 end
 
 local function mark(o)
@@ -37,12 +38,14 @@ function S.hiddenNote(o)
     if o.protected==o.hidden then return "WoW does not let addons read the seller of "..o.hidden.." listing(s)." end
     return "WoW has not sent the seller of "..o.hidden.." listing(s). Click the item to try again."
 end
+-- amount is nil for an item without a known resale value, until you type one.
 -- plan is set when a bulk run asks: the price limit, and the sellers you skipped by hand.
 function S.findSellers(item,amount,plan)
     if S.sending or S.bulk and not plan then return end
     if not plan then S.bulkNote=nil end
     local localName=S.itemInfo(item.id)
     local o={id=item.id,item=item,amount=amount,rows={},count=0,typed=plan and plan.typed}
+    local before=S.row(item).why
     S.offer=o
     if S.db.variants[item.id] then o.status="This item has random suffixes, so its prices cannot be compared.";return S.refresh() end
     if not S.atAH then o.status="Open the auction house to find sellers.";return S.refresh() end
@@ -56,7 +59,7 @@ function S.findSellers(item,amount,plan)
         if r.variant then
             S.db.variants[item.id]=true
             S.rerank()
-            o.status="This item has random suffixes, so its prices cannot be compared. Removed from the list."
+            o.status="This item has random suffixes, so its prices cannot be compared."
             return
         end
         S.live[item.id]={first=r.first,second=r.second,at=S.now()}
@@ -75,13 +78,14 @@ function S.findSellers(item,amount,plan)
             end
         end
         -- The live prices replace the snapshot, unless you typed an amount.
-        local q=S.evaluate(item)
-        -- A bulk run never offers more than the list showed when you clicked.
-        if not o.typed and q then o.amount=plan and math.min(q.offer,plan.amount) or q.offer end
-        o.changed=not q
+        local q=S.row(item)
+        -- A deal that no longer is one keeps the offer you clicked. A bulk run never offers more than the list showed then.
+        if not o.typed and (before or not q.why) then o.amount=plan and not q.why and math.min(q.offer,plan.amount) or q.offer end
+        o.changed=q.why~=nil
         mark(o)
         if #o.rows==0 then o.status=r.hidden>0 and S.hiddenNote(o) or "Nobody else is selling this right now."
-        elseif not q then o.status="Live prices no longer make this a good flip. Check the numbers before sending."
+        elseif q.why and before then o.status="Not a deal: "..q.why:lower()..". Check the numbers before sending."
+        elseif q.why then o.status="Live prices no longer make this a good flip. Check the numbers before sending."
         else o.status=nil end
     end)
     S.refresh()
@@ -90,6 +94,7 @@ function S.setOffer(amount)
     local o=S.offer
     if not o or S.sending or S.bulk then return end
     o.amount,o.typed=amount,true
+    if o.status==NO_PRICE then o.status=nil end
     mark(o)
     S.refresh()
 end
@@ -121,7 +126,7 @@ end
 function S.whisperAll()
     local o=S.offer
     if S.sending or not o or not o.found then return end
-    if not o.amount or o.amount<100 then o.status="Enter an offer first.";return S.refresh() end
+    if not o.amount or o.amount<100 then o.status=NO_PRICE;return S.refresh() end
     if not S.bulk then S.bulkNote=nil end
     mark(o)
     local queue={}
@@ -157,10 +162,10 @@ S.onTick(function(now)
 end)
 
 -- Checked items, whispered one item after another ------------------------------
--- Items that dropped off the list do not count. Best deals first, because a seller gets only one offer.
+-- Items that dropped off the list or are no longer a deal do not count. Best deals first, because a seller gets only one offer.
 function S.checkedItems()
     local list={}
-    for _,c in ipairs(S.candidates()) do if S.checked[c.id] then list[#list+1]=c end end
+    for _,c in ipairs(S.shownDeals()) do if S.checked[c.id] and not c.why then list[#list+1]=c end end
     return list
 end
 function S.checkItem(id)
@@ -170,7 +175,7 @@ end
 function S.checkAll(on)
     if not S.bulk then
         S.checked={}
-        if on then for _,c in ipairs(S.candidates()) do S.checked[c.id]=true end end
+        if on then for _,c in ipairs(S.shownDeals()) do if not c.why then S.checked[c.id]=true end end end
     end
     S.refresh()
 end

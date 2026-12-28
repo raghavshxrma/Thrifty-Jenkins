@@ -193,12 +193,33 @@ end
 S.on("ITEM_SEARCH_RESULTS_UPDATED",onItem)
 S.on("ITEM_SEARCH_RESULTS_ADDED",onItem)
 
+-- The game and bag addons open the bags together with the auction house, some of them a frame later. So for a moment
+-- every bag that shows up is closed. CloseAllBags does not reach these windows of BetterBags and EllesmereUI.
+local BAG_WINDOWS={"BetterBagsBagBackpack","BetterBagsNextBackpack","EUI_MainBagFrame","EUI_ReagentBagFrame"}
+local closer=CreateFrame("Frame")
+closer:Hide()
+local function closeBags()
+    -- Bags hold protected buttons, which addons may not hide during combat.
+    if InCombatLockdown() then return end
+    CloseAllBags()
+    for _,name in ipairs(BAG_WINDOWS) do
+        local f=_G[name]
+        if f and f:IsShown() then f:Hide() end
+    end
+end
+closer:SetScript("OnUpdate",function(self,dt)
+    self.left=self.left-dt
+    if self.left<=0 then self:Hide() end
+    closeBags()
+end)
 S.on("AUCTION_HOUSE_SHOW",function()
     S.atAH=true
+    if S.set.closeBags then closer.left=.5;closer:Show();closeBags() end
     if S.set.autoOpen then S.open() end
     S.refresh()
 end)
 S.on("AUCTION_HOUSE_CLOSED",function()
+    closer:Hide()
     S.atAH=false
     S.cancelSearches("The auction house closed.")
     S.refresh()

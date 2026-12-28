@@ -18,9 +18,12 @@ S.defaults={
     gearEpic=true,
     gearCrafted=false,
     gearUnknown=false,  -- not in the item catalog, so it may be crafted
+    boeMid=false,       -- every rare, and every epic, piece of gear, whatever the limits; see S.tiers
+    boeHigh=false,
     sound=true,
     hoverChart=true,    -- price and sales graph when hovering over an item
     autoOpen=true,      -- open with the auction house
+    closeBags=false,    -- close the bags that open with the auction house
     launcher=true,      -- small button on screen that opens and closes the window
     autoUpdate=true,    -- the Windows service installs new releases; it reads this from the SavedVariables file, see Updater.cs
     scale=100,          -- percent size of the window, reply alerts and graphs
@@ -151,7 +154,7 @@ S.on("ADDON_LOADED",function(name)
     local db=ThriftyJenkinsDB
     db.settings=db.settings or {}
     for k,v in pairs(S.defaults) do if db.settings[k]==nil then db.settings[k]=v end end
-    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market"}) do db[k]=db[k] or {} end
+    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites"}) do db[k]=db[k] or {} end
     S.db,S.set=db,db.settings
     -- These three types are now one, which starts off only if all of them were off.
     local skip=db.skipKinds

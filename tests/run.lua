@@ -14,7 +14,7 @@ for m in ([[SetPoint SetSize SetWidth SetHeight SetJustifyH SetJustifyV SetWordW
 SetMovable SetClampedToScreen RegisterForDrag SetFrameStrata SetToplevel SetBackdrop SetBackdropColor SetBackdropBorderColor
 SetAllPoints SetColorTexture SetFontObject SetFading SetMaxLines SetHyperlinksEnabled SetMaxLetters LockHighlight UnlockHighlight
 SetNormalFontObject SetHighlightFontObject SetDisabledFontObject SetMultiLine SetMaxBytes SetFrameLevel SetFocus StartMoving StopMovingOrSizing SetTexture SetTexCoord SetOwner SetHyperlink SetPushedTextOffset SetMotionScriptsWhileDisabled SetHitRectInsets
-SetTextInsets SetDesaturated SetShadowColor]]):gmatch("%S+") do known[m]=function() end end
+SetNumeric SetTextInsets SetDesaturated SetShadowColor]]):gmatch("%S+") do known[m]=function() end end
 local meta={}
 local function widget(kind,parent)
     local w={kind=kind,parent=parent,shown=true,script={},text="",enabled=true}
@@ -101,6 +101,7 @@ known.AddLine=function(s,t) assert(type(t)=="string");table.insert(s.lines,t) en
 meta.__index=function(w,k) if known[k] then return known[k] end if type(k)=="string" and k:match("^%u") then error("Unknown widget method "..k,2) end end
 UIParent=widget("Frame");GameTooltip=widget("Tooltip")
 UIParent.w,UIParent.h=1000,700
+known.GetRight=function(s) return s.right end
 known.GetWidth=function(s) return s.w end
 known.GetHeight=function(s) return s.h end
 local cursorX,cursorY=300,500
@@ -206,6 +207,9 @@ C_AuctionHouse={
     GetAuctionInfoByID=function(a) return {itemKey={itemID=102},buyoutAmount=777700} end,
 }
 ItemLocation={CreateFromBagAndSlot=function(_,b,s) return {bag=b,slot=s} end}
+local bagsOpen,combat=false,false
+function CloseAllBags() bagsOpen=false end
+function InCombatLockdown() return combat end
 C_Container={GetContainerNumSlots=function(b) return b==0 and #bags or 0 end,GetContainerItemInfo=function(_,s) return bags[s] end}
 function GetInboxNumItems() return #mailbox end
 function GetInboxHeaderInfo(i) local m=mailbox[i];return nil,nil,m.sender,m.subject or "x",m.money or 0,m.cod or 0,m.expires and (m.expires-server)/86400 or 30 end
@@ -406,6 +410,23 @@ check("message has link and price",chat[1].text:find("|Hitem:100",1,true) and ch
 check("offline marked",S.thread("Gone").state=="offline",S.thread("Gone").state)
 check("offline has no cooldown",S.db.contacts[S.playerKey("Gone")]==nil)
 check("sent marked",S.thread("Annie").state=="sent",S.thread("Annie").state)
+-- Whispered before, per item
+do
+    local a=S.askedBefore(100,"Annie")
+    check("whispers are remembered per item",a and a.offer==o.amount and S.now()-a.at<60 and S.askedBefore(101,"Annie")==nil)
+    check("an offline seller was not whispered",S.askedBefore(100,"Gone")==nil)
+    check("the list shows it",visible("Whispered before")~=nil and visible("1m ago, "..S.money(o.amount))~=nil)
+    -- The first start with this version reads the saved chats, and old entries are dropped.
+    local real,chats=S.db.asked,S.db.chats
+    local t0=S.now()-7200
+    S.db.asked,S.db.chats=nil,{other={{key="old-testrealm",id=101,offer=5,seller="Old",msgs={{me=true,at=t0-60,text="hi "..itemLink(100)},{at=t0,text=itemLink(102)},{me=true,at=t0,text="hi "..itemLink(101)},{me=true,at=t0+60,text="still there?"}}},
+        {key="ancient-testrealm",id=100,seller="Ancient",msgs={{me=true,at=S.now()-91*86400,text="hi"}}}}}
+    fire("PLAYER_LOGIN")
+    local x,y=S.askedBefore(100,"Old"),S.askedBefore(101,"Old")
+    check("earlier whispers are read from the chats",x and x.at==t0-60 and x.offer==nil and y and y.at==t0+60 and y.offer==5 and S.askedBefore(102,"Old")==nil)
+    check("whispers over 90 days ago are dropped",S.askedBefore(100,"Ancient")==nil)
+    S.db.asked,S.db.chats=real,chats
+end
 local before=#chat
 S.findSellers(S.items[100],o.amount);step(.2);deliver();deliver()
 for _=1,40 do step(.2);deliver() end
@@ -637,6 +658,39 @@ tradeBox.gold=800000;fire("TRADE_ACCEPT_UPDATE",1,1);tradeBox={};fire("TRADE_ACC
 check("trade recorded",#S.lots()==2 and bob.state=="bought",#S.lots())
 fire("TRADE_SHOW");tradeBox={id=100,name=names[100],gold=1};fire("TRADE_ACCEPT_UPDATE",1,0);fire("TRADE_CLOSED");step(6);fire("UI_INFO_MESSAGE",1,"Other")
 check("cancelled trade ignored",#S.lots()==2)
+-- The chat beside the trade window
+do
+    local keep={};for k,v in pairs(bob) do keep[k]=v end
+    TradeFrame=CreateFrame("Frame",nil,UIParent);TradeFrame.right=400
+    local function window() for _,f in ipairs(frames) do if f.talk and f.check then return f end end end
+    local function offer(id,cost) tradeBox=id and {id=id,name=names[id],gold=cost} or {};step(1) end
+    local function says(str) return window().check.text:find(str,1,true)~=nil end
+    bob.state,bob.intent,bob.counter,bob.offer,bob.resale,bob.unread="agreed",nil,nil,800000,1100000,2
+    tradeBox={};partner="Stranger";fire("TRADE_SHOW");step(.3);check("no chat for a stranger",not (window() and window():IsShown()));fire("TRADE_CLOSED")
+    partner="Bob";fire("TRADE_SHOW");step(.3)
+    local w=window()
+    check("the chat opens beside the trade",w and w:IsShown() and w.point[1]=="TOPLEFT" and w.point[2]==TradeFrame and w.point[3]=="TOPRIGHT")
+    check("with price and profit",w.name.text=="Bob" and w.price.title.text=="Agreed price" and w.price.value.text==S.ink("head","80g") and w.profit.value.text:find("+24g 50s",1,true)~=nil,w.profit.value.text)
+    local seen=false;for _,f in ipairs(frames) do if f.t and f:IsVisible() and f.t.text=="150g" then local top=f;while top.parent and top~=w do top=top.parent end;if top==w then seen=true end end end
+    check("and the whole conversation",seen);check("which is then read",bob.unread==nil)
+    offer(100,800000);check("a matching trade is confirmed",says("This trade matches: 1x for 80g."),w.check.text)
+    offer(100,900000);check("paying too much is flagged",says("CAREFUL: you are paying 90g for 1x, not 80g."),w.check.text)
+    offer(102,800000);check("another item is flagged",says("CAREFUL: this trade is for "..names[102]),w.check.text);offer()
+    fire("CHAT_MSG_WHISPER","one sec","Bob-TestRealm");step(.3);check("new whispers appear",bob.unread==nil and visible("one sec")~=nil)
+    local n=#chat
+    w.reply:SetText("take your time");w.reply.script.OnEnterPressed(w.reply);step(.2);check("replies can be sent",#chat==n+1 and chat[#chat].to=="Bob" and w.reply.text=="",#chat-n);deliver()
+    if SHOT then S.toggle();step(.2);w.point={"TOPLEFT",560,-120};drawPage(SHOT("trade"));S.toggle();step(.2) end
+    for _,x in ipairs({{"yes",nil,"They accept","80g"},{"price",850000,"They want","85g"},{"question",nil,"Your offer","80g"}}) do
+        bob.state,bob.intent,bob.counter="replied",x[1],x[2];step(1)
+        check("price while not agreed: "..x[1],w.price.title.text==x[3] and w.price.value.text==S.ink("head",x[4]),w.price.title.text)
+    end
+    TradeFrame.right=900;step(1);check("on the left when there is no room",w.point[1]=="TOPRIGHT" and w.point[3]=="TOPLEFT")
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+    S.hideTradeChat();step(.3);check("it can be closed",not w:IsShown())
+    fire("TRADE_CLOSED");fire("TRADE_SHOW");step(.3);check("and is back at the next trade",w:IsShown())
+    fire("TRADE_CLOSED");step(.3);check("it closes with the trade",not w:IsShown())
+    for k in pairs(bob) do bob[k]=nil end;for k,v in pairs(keep) do bob[k]=v end
+end
 C_AuctionHouse.PlaceBid(55,777700);fire("AUCTION_HOUSE_PURCHASE_COMPLETED",55)
 check("auction purchase recorded",S.cost(102)==777700,S.cost(102))
 
@@ -719,10 +773,29 @@ check("floor breaks even",S.net(S.floorPrice(777700))>=777700,S.net(S.floorPrice
 books[100]={listing(1,100,1100000,"Bob")};step(121);for _=1,20 do step(.3);deliver() end
 a=S.nextSale()
 check("undercuts by one silver",a.price==1099900,a.price)
-for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then box=f end end
-box.focus=true;box.text="105g";click("List Libram")
-check("typed sale price applies before listing",#posted==0 and S.nextSale().price==1050000,S.nextSale().price)
-S.setSalePrice(S.nextSale(),nil);step(.2)
+check("the listings of the item are shown",visible("On the auction house now: ")~=nil and visible("1 listing, checked")~=nil and visible("Bob")~=nil)
+do
+    local coin={};for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then coin[#coin+1]=f end end
+    local function row(id) for _,f in ipairs(frames) do if f.entry and f.entry.key and f.entry.id==id and f:IsVisible() then f.script.OnClick(f) end end end
+    local function all() return coin[1].text.." "..coin[2].text.." "..coin[3].text end
+    local function type_(i,str) coin[i]:SetFocus();coin[i].text=str;coin[i].script.OnTextChanged(coin[i],true) end
+    check("a box each for gold, silver and copper",#coin==3 and all()=="109 99 0",all())
+    type_(1,"105")
+    for _,f in ipairs(frames) do if f.kind=="Button" and f:IsVisible() and f.text:find("^List Libram") then f.script.OnClick(f) end end
+    check("a price the button does not show yet is not listed",#posted==0);step(.2)
+    check("typing sets the price",S.nextSale().price==1059900 and all()=="105 99 0" and visible("List Libram of Focus for 105g 99s")~=nil,S.nextSale().price)
+    coin[1].script.OnTabPressed(coin[1]);check("tab goes to the next box",coin[2].focus and not coin[1].focus)
+    type_(2,"");step(.2);check("an empty box counts as zero",S.nextSale().price==1050000 and coin[2].text=="",S.nextSale().price)
+    type_(1,"111");step(.2);check("cheaper listings are marked",visible("Cheaper than your price")~=nil)
+    -- A lower price moves the item down the list, but it stays the one that is priced.
+    type_(1,"1");step(.2);check("the item stays picked while typing",visible("List Libram of Focus for 1g")~=nil)
+    for i=1,3 do type_(i,"") end;step(.2)
+    for _,f in ipairs(coin) do f:ClearFocus() end;step(1.2)
+    check("empty boxes bring back the suggested price",S.nextSale().price==1099900 and all()=="109 99 0",all())
+    coin[1]:SetFocus();coin[1].text="5";row(102);step(.2)
+    check("another item starts with its own price",all()==math.floor(b.price/10000).." "..math.floor(b.price/100)%100 .." 0" and not coin[1].focus,all())
+    row(100);step(.2)
+end
 check("list click",click("List Libram"))
 check("posted once",#posted==1 and posted[1].price==1099900 and posted[1].bid==nil,#posted)
 check("double click guarded",not click("List Libram") and #posted==1,#posted)
@@ -898,7 +971,7 @@ do
     toggle("formulas");check("type turned back on",has(100) and next(S.db.skipKinds)==nil)
     toggle("rest");check("other types stay",has(100) and not S.kindShown({id=205,name="Thing"}) and not S.kindShown({id=206,name="Thing"}));toggle("rest")
     local boxes=0;for _,f in ipairs(frames) do if f.kind=="CheckButton" and f.kindName and f:IsVisible() then boxes=boxes+1 end end
-    check("one box per type",boxes==16 and #S.kinds==16,boxes)
+    check("one box per type and tier",boxes==18 and #S.kinds==16 and #S.tiers==2,boxes)
     -- Gear filters, with the original defaults.
     S.watchCatalog[901]="armor/g--";S.watchCatalog[902]="armor/b--";S.watchCatalog[903]="armor/e--";S.watchCatalog[904]="armor/b-c"
     S.watchCatalog[905]="armor/gr-";S.watchCatalog[906]="armor/---"
@@ -1013,6 +1086,21 @@ do
     -- Hovering must work on every page.
     for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name)
         for i=1,#frames do local f=frames[i];if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f);if f.script.OnLeave then f.script.OnLeave(f) end end end end
+end
+-- Closing the bags with the auction house
+do
+    click("General")
+    local box;for _,f in ipairs(frames) do if f.settingKey=="closeBags" then box=f end end
+    local other=CreateFrame("Frame",nil,UIParent);BetterBagsBagBackpack=other
+    local function arrive() fire("AUCTION_HOUSE_CLOSED");bagsOpen=true;other:Show();fire("AUCTION_HOUSE_SHOW") end
+    arrive();step(1);check("bags are left alone by default",S.defaults.closeBags==false and bagsOpen and other:IsShown())
+    box.checked=true;box.script.OnClick(box);arrive()
+    check("bags close with the auction house",not bagsOpen and not other:IsShown())
+    bagsOpen=true;other:Show();step(.2);check("also those that open a moment later",not bagsOpen and not other:IsShown())
+    step(1);bagsOpen=true;other:Show();step(1);check("opened by hand they stay open",bagsOpen and other:IsShown())
+    combat=true;arrive();step(1);check("nothing is closed in combat",bagsOpen and other:IsShown());combat=false
+    box.checked=false;box.script.OnClick(box);BetterBagsBagBackpack=nil;other:Hide();step(.2)
+    click("Settings")
 end
 -- On-screen button
 do
@@ -1365,6 +1453,87 @@ do
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
     C_AuctionHouse.GetBrowseResults=realResults
 end
+-- BoE tiers and favorites --------------------------------------------------------
+do
+    local real,contacts=S.items,S.db.contacts
+    local function gear(id,name,quality,ask,sold,resale)
+        instant[id]={"INVTYPE_FEET",4,2}
+        S.items[id]={id=id,name=name,quality=quality,ask=ask,listed=5,sold=sold,average=resale,typical=resale,days=0,hours=0}
+    end
+    S.items={};for id,x in pairs(real) do S.items[id]=x end
+    gear(951,"Slow Blue Boots",3,1000000,0,2000000)
+    gear(952,"Huge Epic Boots",4,900000000,5,1500000000)
+    gear(953,"Losing Epic Boots",4,1000000,5,500000)
+    gear(954,"Unsold Blue Boots",3,1000000,0,nil)
+    gear(955,"Green Boots",2,1000000,0,2000000)
+    gear(956,"Blue Boots of the Bear",3,1000000,5,2000000)
+    S.items[957]={id=957,name="Blue Dust",quality=3,ask=1000000,listed=5,sold=0,days=0}
+    instant[958]={"INVTYPE_FEET",4,2};S.watchCatalog[958]="armor/e--"
+    S.items[958]={id=958,name="Item 958",quality=1,ask=1000000,listed=5,sold=0,days=0}
+    S.setDealsView("Deals");S.offer,S.live,S.db.contacts=nil,{},{};S.rerank();click("Deals");S.show("Deals");step(.2)
+    local function row(id) for _,c in ipairs(S.shownDeals()) do if c.id==id then return c end end end
+    local function have(...) local want,n={...},0;for _,id in ipairs(want) do if row(id) then n=n+1 end end return n end
+    check("tiers start off",S.set.boeMid==false and S.set.boeHigh==false and have(951,952,953,954,955,956,957,958)==0)
+    local deals=#S.candidates()
+    S.setKind("boeMid",true)
+    check("mid tier shows every rare",have(951,954,956)==3 and have(952,953,955,957,958)==0)
+    S.setKind("boeMid",false);S.setKind("boeHigh",true)
+    check("high tier shows every epic, also one without a name",have(952,953,958)==3 and have(951,954,955,956,957)==0)
+    S.setKind("boeMid",true);S.setKind("armor",false)
+    check("both show all, whatever the types",have(951,952,953,954,956,958)==6 and have(955,957)==0);S.setKind("armor",true)
+    check("they are counted apart from the deals",S.hiddenText():find("^"..deals.." deals? and 6 more BoE shown%.")~=nil,S.hiddenText())
+    local list,late=S.candidates(),false
+    for i,c in ipairs(list) do if c.why then late=true elseif late then check("deals come first",false,i) end end
+    check("each says what is wrong",row(951).why=="Too few sales" and row(952).why=="Above your budget" and row(953).why=="Below your minimums" and row(954).why=="No recent sales" and row(956).why:find("suffixes")~=nil,row(952).why)
+    check("a losing item shows the loss at the lowest offer",row(953).offer==600000 and row(953).profit==-125000,row(953).profit)
+    check("no offer without a resale value",row(954).offer==nil and row(956).offer==nil and row(954).profit==nil)
+    S.db.hidden[951]=S.now();S.rerank();check("hidden by hand stays hidden",have(951)==0);S.db.hidden={};S.rerank();step(.2)
+    -- The list: no checkbox unless it is a deal, and a star on every row.
+    local function shownRow(id) for _,f in ipairs(frames) do if f.entry and f.star and f.entry.id==id and f:IsVisible() then return f end end end
+    local bad,good=shownRow(952),shownRow(100)
+    check("only deals can be checked",bad and good and not bad.check:IsShown() and good.check:IsShown())
+    S.checkAll(true);S.checked[953]=true;check("checking all skips the rest",#S.checkedItems()==deals and not S.checked[952],#S.checkedItems());S.checkAll(false)
+    if SHOT then drawPage(SHOT("deals-boe")) end
+    -- Clicking one still finds its sellers, and says why it is not a deal.
+    names[953],names[954]="Losing Epic Boots","Unsold Blue Boots"
+    local results=C_AuctionHouse.GetBrowseResults
+    C_AuctionHouse.GetBrowseResults=function() return {{itemKey={itemID=browse.last==names[954] and 954 or 953,itemLevel=0,itemSuffix=0}}} end
+    books[953]={listing(1,953,1000000,"Una")};books[954]={listing(2,954,1000000,"Vic")}
+    local function open(id) shownRow(id).script.OnClick(shownRow(id));for _=1,20 do step(.2);deliver() end end
+    open(953);check("why it is not a deal",S.offer.found and S.offer.amount==600000 and visible("Not a deal: below your minimums.")~=nil,S.offer.status)
+    open(954);local n=#chat
+    check("sellers without an offer",S.offer.found and S.offer.amount==nil and #S.offer.rows==1,S.offer.status)
+    click("Whisper all");check("nothing is sent without a price",#chat==n and not S.sending and visible("Enter an offer first.")~=nil)
+    S.setOffer(700000);step(.2);check("until one is typed",visible("Enter an offer first.")==nil)
+    click("Whisper all");for _=1,20 do step(.2);deliver() end;check("then it is sent",#chat==n+1 and chat[#chat].to=="Vic",#chat-n)
+    C_AuctionHouse.GetBrowseResults=results;names[953],names[954]=nil,nil
+    -- Favorites
+    S.offer=nil;S.refresh();step(.2)
+    local tab;for _,f in ipairs(frames) do if f.arrow and f.badge then tab=f end end
+    local function press(f) f.script.OnClick(f);step(.2) end
+    press(shownRow(953).star);press(shownRow(100).star)
+    check("a star is saved",S.isFavorite(953) and S.isFavorite(100) and ThriftyJenkinsDB.favorites[953].name=="Losing Epic Boots" and shownRow(953).star.on and not shownRow(952).star.on)
+    S.setKind("boeMid",false);S.setKind("boeHigh",false);S.checkItem(100)
+    press(tab.arrow);check("the tab opens a menu",visible("All deals")~=nil and visible("Favorites (2)")~=nil)
+    if SHOT then drawPage(SHOT("deals-menu")) end
+    press(tab);check("and closes it",visible("All deals")==nil)
+    press(tab);click("Favorites (2)")
+    check("favorites ignore the limits",S.dealsView=="Favorites" and tab.text=="Favorites" and visible("All deals")==nil and #S.shownDeals()==2 and shownRow(953)~=nil and visible("2 favorites")~=nil)
+    check("checks do not carry over",next(S.checked)==nil)
+    S.checkAll(true);check("only favorites that are deals are checked",#S.checkedItems()==1 and S.checked[100]);S.checkAll(false)
+    click("Chats");press(tab);check("the tab returns to favorites",visible("2 favorites")~=nil and visible("All deals")==nil)
+    S.items[953],S.live=nil,{};S.refresh();step(.2)
+    check("a favorite nobody sells stays",row(953) and row(953).ask==nil and visible("Losing Epic Boots")~=nil and row(953).why=="Not in the latest prices")
+    click("Losing Epic Boots");shownRow(953).action.script.OnClick(shownRow(953).action);step(.2);click("Close")
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+    if SHOT then S.offer=nil;S.refresh();step(.2);drawPage(SHOT("favorites")) end
+    fire("ADDON_LOADED","ThriftyJenkins");check("favorites survive a reload",S.isFavorite(953))
+    press(shownRow(953).star);press(shownRow(100).star)
+    check("no favorites explains itself",next(S.db.favorites)==nil and visible("No favorites yet")~=nil)
+    click("See all deals");check("and leads back",S.dealsView=="Deals" and tab.text=="Deals" and shownRow(100)~=nil)
+    for id=951,958 do instant[id]=nil end;S.watchCatalog[958]=nil
+    S.items,S.offer,S.live,S.db.contacts=real,nil,{},contacts;S.rerank();step(.2)
+end
 S.set.minProfit,S.set.minROI=S.defaults.minProfit,S.defaults.minROI
 
 -- Live snapshot from the service, if there is one -----------------------------------
@@ -1380,6 +1549,16 @@ if SNAPSHOT then
         for _,x in ipairs(list) do if x.offer>=x.ask or x.profit<S.set.minProfit or x.offer>x.max then check("live candidate sane",false,x.id) end end
         REPORT(string.format("live %s: %d items, %d candidates, ranked in %.0f ms",k,rows,#list,t*1000))
         for i=1,math.min(8,#list) do local x=list[i];REPORT(string.format("  %-34s ask %-10s offer %-10s profit %-9s sold/day %d",x.item.name,S.money(x.ask),S.money(x.offer),S.money(x.profit),x.item.sold)) end
+        -- The game knows the kind of every item; here the catalog stands in for it.
+        local slots={weapon={"INVTYPE_2HWEAPON",2,1},armor={"INVTYPE_FEET",4,2},shield={"INVTYPE_SHIELD",4,6},jewelry={"INVTYPE_FINGER",4,0},trinket={"INVTYPE_TRINKET",4,0}}
+        for id,code in pairs(S.watchCatalog) do instant[id]=instant[id] or slots[code:match("^%a+")] end
+        S.setKind("boeMid",true);S.setKind("boeHigh",true)
+        S.candidates();S.rerank();t=os.clock();list=S.candidates();t=os.clock()-t
+        local tiers={};for _,x in ipairs(list) do local tier=S.tier(x.item);if tier then tiers[tier]=(tiers[tier] or 0)+1 end end
+        check("live tiers",(tiers.boeMid or 0)>100 and (tiers.boeHigh or 0)>10,tiers.boeMid);check("ranking tiers is quick",t<.25,t)
+        REPORT(string.format("  %d mid and %d high tier, ranked in %.0f ms. %s",tiers.boeMid or 0,tiers.boeHigh or 0,t*1000,S.hiddenText()))
+        S.show("Deals","Deals");step(.2);if SHOT then drawPage(SHOT("live-boe")) end
+        S.setKind("boeMid",false);S.setKind("boeHigh",false)
     end
 end
 REPORT(passed.." passed, "..failed.." failed")

@@ -88,7 +88,17 @@ S.on("TRADE_SHOW",function()
     local name,realm=UnitName("NPC")
     name,realm=S.plain(name),S.plain(realm)
     trade={from=name and (realm and realm~="" and name.."-"..realm or name)}
+    S.refresh()
 end)
+-- While the trade window is open: the chat with that player, if there is one, and what is in the trade as readTrade returns it.
+function S.trading()
+    local t=trade and not trade.closed and not trade.hidden and trade.from and S.thread(trade.from)
+    if t then return t,readTrade() end
+end
+function S.hideTradeChat()
+    if trade then trade.hidden=true end
+    S.refresh()
+end
 local function checkTrade()
     if not trade then return end
     trade.offer=readTrade()
@@ -101,7 +111,7 @@ end
 -- The final 0,0 update can arrive after the slots are cleared, so keep the last accepted view.
 S.on("TRADE_ACCEPT_UPDATE",function(mine,theirs) if mine==1 or theirs==1 then checkTrade() end end)
 S.on("TRADE_TARGET_ITEM_CHANGED",checkTrade)
-S.on("TRADE_CLOSED",function() if trade then trade.closed=GetTime() end end)
+S.on("TRADE_CLOSED",function() if trade then trade.closed=GetTime();S.refresh() end end)
 S.on("UI_INFO_MESSAGE",function(_,text)
     text=S.plain(text)
     if trade and text and text==ERR_TRADE_COMPLETE then
@@ -197,15 +207,18 @@ function S.scanBags()
     return order
 end
 -- Looks up live prices for the list, one item at a time, while the Sell tab is open.
-function S.pricePass()
+-- first is the key text of the item that goes before the others.
+function S.pricePass(first)
     if not S.atAH or S.searching() or S.sending or S.bulk or S.sale.posting then return end
-    for _,g in ipairs(S.sale.rows) do
+    local order={}
+    for _,g in ipairs(S.sale.rows) do if g.text==first then table.insert(order,1,g) else order[#order+1]=g end end
+    for _,g in ipairs(order) do
         local p=prices[g.text]
         if not p or S.now()-p.at>120 then
             S.searchKey(g.key,function(r,reason)
                 local own
                 for _,x in ipairs(r and r.rows or {}) do if x.own then own=math.min(own or x.price,x.price) end end
-                prices[g.text]={at=S.now(),first=r and r.first,own=own,failed=not r and reason or nil}
+                prices[g.text]={at=S.now(),first=r and r.first,own=own,rows=r and r.rows,failed=not r and reason or nil}
             end)
             return
         end

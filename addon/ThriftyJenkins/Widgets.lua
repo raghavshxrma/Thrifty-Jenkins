@@ -109,6 +109,39 @@ end
 -- Never replaces text the player is typing.
 local function show(box,value) if not box:HasFocus() and box:GetText()~=value then box:SetText(value) end end
 
+-- Gold, silver and copper in a box each, with their coins, like at the auction house. typed(copper) runs at every change
+-- by the player, with nil when all three are empty.
+local COINS={{"Gold",62,7,10000},{"Silver",34,2,100},{"Copper",34,2,1}}
+local function coins(parent,x,y,typed)
+    local m={boxes={}}
+    local function read()
+        local total,any=0,false
+        for i,c in ipairs(COINS) do
+            local n=tonumber(m.boxes[i]:GetText())
+            if n then total,any=total+n*c[4],true end
+        end
+        return any and total or nil
+    end
+    for i,c in ipairs(COINS) do
+        local b=edit(parent,x,y,c[2],function() end)
+        b:SetNumeric(true);b:SetMaxLetters(c[3]);b:SetJustifyH("RIGHT")
+        b:SetScript("OnTextChanged",function(_,user) if user then typed(read()) end end)
+        b:SetScript("OnTabPressed",function() m.boxes[i%3+1]:SetFocus() end)
+        local t=parent:CreateTexture(nil,"ARTWORK")
+        t:SetPoint("TOPLEFT",x+c[2]+3,y-5);t:SetSize(14,14);t:SetTexture("Interface\\MoneyFrame\\UI-"..c[1].."Icon")
+        m.boxes[i]=b
+        x=x+c[2]+22
+    end
+    function m.clearFocus() for _,b in ipairs(m.boxes) do b:ClearFocus() end end
+    -- nil empties the boxes. The one being typed in is left alone.
+    function m.set(copper)
+        local parts=copper and {math.floor(copper/10000),math.floor(copper/100)%100,copper%100} or {"","",""}
+        for i,b in ipairs(m.boxes) do show(b,tostring(parts[i])) end
+    end
+    function m.enable(on) for _,b in ipairs(m.boxes) do b:SetEnabled(on);b:SetAlpha(on and 1 or .5) end end
+    return m
+end
+
 -- The label is part of the click area. fn(on) gets the new state.
 local function check(parent,x,y,label,w,fn)
     local b=CreateFrame("CheckButton",nil,parent,"BackdropTemplate")
@@ -125,6 +158,19 @@ local function check(parent,x,y,label,w,fn)
         b:SetHitRectInsets(0,-(w+7),0,0)
     end
     b:SetScript("OnClick",function(self) fn(self:GetChecked() and true or false) end)
+    return b
+end
+-- Filled when set(true). The art is the star raid icon, in the colors of the theme.
+local function star(parent,fn)
+    local b=CreateFrame("Button",nil,parent)
+    b:SetSize(20,20)
+    local t=b:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("CENTER",0,0);t:SetSize(14,14);t:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1");t:SetDesaturated(true)
+    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"accent",.25)
+    local function draw() local c=S.theme[b.on and "head" or "faint"];t:SetVertexColor(c[1],c[2],c[3]);t:SetAlpha(b.on and 1 or .5) end
+    function b.set(on) b.on=on;draw() end
+    S.paint(draw)
+    b:SetScript("OnClick",fn)
     return b
 end
 local function icon(parent,x,y,size)
@@ -195,6 +241,7 @@ end
 -- item(entry) returns the id and name for the hover graph and the icon, for lists that show items. The icon goes before
 -- the column with icon=true. Columns with right=true line up their numbers, and indent keeps text away from them.
 -- A column with a fifth value {label,fn} holds a button in each row, and must come last.
+-- A column with star={on(entry),toggle(entry)} holds a star in each row.
 -- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
 -- its title for every row. open(entry) false hides the box of a row that cannot be checked.
 local HEAD=24
@@ -246,6 +293,11 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
         if item then S.bindChart(r,shown);r.icon=icon(r,0,0,16) end
         -- The checkbox and button take the mouse from the row, so they show the graph too.
         if item and r.check then r.check:SetMotionScriptsWhileDisabled(true);S.bindChart(r.check,shown,r) end
+        for _,c in ipairs(columns) do if c.star then
+            r.starred=c.star
+            r.star=star(r,function() if r.entry then c.star.toggle(r.entry);S.refresh() end end)
+            if item then S.bindChart(r.star,shown,r) end
+        end end
         local last=columns[#columns]
         if last[5] then
             r.action=button(r,width-last[2],0,last[2]-2,last[5][1],function() if r.entry then last[5][2](r.entry) end end,"ghost")
@@ -268,6 +320,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             for j,c in ipairs(columns) do
                 local pad=c.icon and 21 or c.indent or 0
                 if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)) end
+                if c.star then r.star:ClearAllPoints();r.star:SetPoint("TOPLEFT",cx-3,-math.floor((tall-21)/2)) end
                 r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
                 cx=cx+c[2]
             end
@@ -319,9 +372,10 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
         l.offset=math.max(0,math.min(l.offset,#l.view-l.count))
         bar.set(l.offset,l.count,#l.view)
         if l.all then
-            l.allOn=#l.data>0
-            for _,e in ipairs(l.data) do if not check_.on(e) then l.allOn=false;break end end
-            l.all:SetChecked(l.allOn);l.all:SetEnabled(#l.data>0 and not check_.locked())
+            local boxes,on=0,0
+            for _,e in ipairs(l.data) do if not check_.open or check_.open(e) then boxes=boxes+1;if check_.on(e) then on=on+1 end end end
+            l.allOn=boxes>0 and on==boxes
+            l.all:SetChecked(l.allOn);l.all:SetEnabled(boxes>0 and not check_.locked())
         end
         for i,r in ipairs(l.rows) do
             local e=i<=l.count and l.view[i+l.offset] or nil
@@ -331,6 +385,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
                 S.rebindChart(r,item(e));r.icon.item((item(e)))
                 if r.action then S.rebindChart(r.action,item(e)) end
                 if r.check then S.rebindChart(r.check,item(e)) end
+                if r.star then S.rebindChart(r.star,item(e)) end
             end
             if e then
                 local on=l.selected and l.selected(e)
@@ -341,6 +396,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
                     r.check:SetShown(not check_.open or check_.open(e))
                     r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
                 end
+                if r.star then r.star.set(r.starred.on(e)) end
                 for j,v in ipairs({fill(e)}) do r.cells[j]:SetText(v) end
             end
         end
@@ -368,6 +424,6 @@ local function empty(parent,x,y,w)
 end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
-S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,button=button,segments=segments,edit=edit,guarded=guarded,
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

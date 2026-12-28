@@ -107,6 +107,37 @@ function S.readReply(text,offer)
     if s:find("%?") then return "question" end
 end
 
+-- Who was whispered about which item --------------------------------------------
+-- Kept apart from the chats, because a chat only knows the last item and old chats are dropped.
+local KEEP=90*86400
+local function remember(id,key,at,offer)
+    local asked=S.db.asked
+    asked[id]=asked[id] or {}
+    asked[id][key]={at=at,offer=offer}
+end
+-- The last whisper to this seller about this item: at and offer, or nil. offer can be unknown.
+function S.askedBefore(id,seller)
+    local item=S.db.asked[id]
+    return item and item[S.playerKey(seller)]
+end
+S.on("PLAYER_LOGIN",function()
+    if not S.db.asked then
+        -- The first time, read it from the saved chats. Offers contain the link of their item.
+        S.db.asked={}
+        for _,threads in pairs(S.db.chats) do for _,t in ipairs(threads) do
+            local id
+            for _,m in ipairs(t.msgs) do if m.me then
+                id=tonumber(m.text:match("|Hitem:(%d+)")) or id or t.id
+                if id then remember(id,t.key,m.at,id==t.id and t.offer or nil) end
+            end end
+        end end
+    end
+    for id,sellers in pairs(S.db.asked) do
+        for key,x in pairs(sellers) do if S.now()-x.at>KEEP then sellers[key]=nil end end
+        if not next(sellers) then S.db.asked[id]=nil end
+    end
+end)
+
 -- Messages ------------------------------------------------------------------
 function S.link(id,name)
     local _,link=S.itemInfo(id)
@@ -132,7 +163,7 @@ function S.whisper(t,text)
     if not ok then return false,"WoW refused the whisper." end
     t.pendingAt=S.now()
     t.outbox=t.outbox or {}
-    table.insert(t.outbox,{text=text,at=S.now()})
+    table.insert(t.outbox,{text=text,at=S.now(),id=t.id})
     S.refresh()
     return true
 end
@@ -171,7 +202,11 @@ S.on("CHAT_MSG_WHISPER_INFORM",function(text,player)
     local at
     for i,o in ipairs(t.outbox or {}) do if o.text==text then at=i;break end end
     if not at then for i,o in ipairs(t.outbox or {}) do if not o.failed then at=i;break end end end
-    if at then table.remove(t.outbox,at) end
+    if at then
+        -- Only what WoW delivered counts, and nothing typed in the normal chat.
+        local id=table.remove(t.outbox,at).id or t.id
+        if id then remember(id,t.key,S.now(),id==t.id and t.offer or nil) end
+    end
     if not t.outbox or not t.outbox[1] then t.pendingAt=nil end
     t.notice=nil
     if t.state=="sending" or t.state=="offline" then t.state="sent" end

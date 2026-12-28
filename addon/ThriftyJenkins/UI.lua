@@ -8,7 +8,7 @@ local win,pages,tab
 
 -- Deals ---------------------------------------------------------------------
 local function buildDeals(p)
-    local openMarket
+    local openMarket,view
     local function adjust() S.show("Settings","Deal limits") end
     -- Above the list: what is in it, and what to do with the checked rows.
     local count=text(p,14,-14,590,"","muted")
@@ -18,33 +18,34 @@ local function buildDeals(p)
 
     local deals=U.list(p,10,-40,268,{
         {"",24},
-        {"Item",172,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
+        {"",22,star={on=function(c) return S.isFavorite(c.id) end,toggle=function(c) S.toggleFavorite(c.item) end}},
+        {"Item",152,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
         {"Lowest ask",70,function(c) return c.ask end,right=true},
         {"3D low",58,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
         {"7D low",58,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
         {"7D avg",58,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
         {"Resells for",70,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
-        {"Your offer",68,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers.",right=true},
+        {"Your offer",68,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
         {"Profit",66,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut.",right=true},
         {"ROI",42,function(c) return c.roi end,"Profit compared to what you pay.",right=true},
         {"Sold/day",60,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
         {"Listed",48,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
         {"Your sales",78,function(c) return (select(2,S.record(c.id,c.item.name))) end,"How many you have sold on this character, and your average profit on each after the 5% cut. Copies without a recorded purchase are counted but have no profit. Sorts by average profit.",right=true},
-        {"",54,nil,nil,{"Market",function(c) openMarket(c) end}}},
+        {"",52,nil,nil,{"Market",function(c) openMarket(c) end}}},
         function(c)
             -- Gray means the service has not collected that many days for this item yet.
             local function past(price,hours) return price and ((c.item.hours or 0)<hours and color("muted",S.money(price)) or S.money(price)) or "--" end
             local sold,average=S.record(c.id,c.item.name)
-            return "",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),
+            return "","",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),
                 S.money(c.ask),past(c.item.low3,71),past(c.item.low7,167),
                 c.falling and c.item.avg7 and color("bad",S.money(c.item.avg7)) or past(c.item.avg7,167),
-                S.money(c.resale),color("head",S.money(c.offer)),profit(c.profit),math.floor(c.roi).."%",tostring(c.item.sold),tostring(c.item.listed),
+                S.money(c.resale),color(c.why and "muted" or "head",S.money(c.offer)),profit(c.profit),c.roi and math.floor(c.roi).."%" or "--",tostring(c.item.sold),tostring(c.item.listed),
                 sold>0 and sold.."x"..(average and "  "..profit(average) or "") or "--"
         end,
         function(c) S.findSellers(c.item,c.offer) end,
         function(c) return c.id,c.item.name end,
-        {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,
-            locked=function() return S.bulk~=nil end,tip="Every item in the list, also those you have to scroll to."})
+        {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,open=function(c) return not c.why end,
+            locked=function() return S.bulk~=nil end,tip="Every deal in the list, also those you have to scroll to."})
     openMarket=S.buildMarketPage(p,TOP)
     local none=U.empty(deals.card,170,-90,600)
 
@@ -68,15 +69,23 @@ local function buildDeals(p)
     local icon=U.icon(chosen,2,-1,28)
     local name=text(chosen,40,-1,590,"","text","M")
     local about=text(chosen,40,-17,590,"","muted")
+    local function before(r) return S.offer and S.askedBefore(S.offer.id,r.seller) end
+    local function ago(seconds)
+        if seconds<3600 then return math.max(1,math.floor(seconds/60)).."m ago" end
+        return seconds<86400 and math.floor(seconds/3600).."h ago" or math.floor(seconds/86400).."d ago"
+    end
     local sellers=U.list(chosen,0,-34,168,{
         {"",24},
-        {"Seller",186,function(r) return S.shortName(r.seller):lower() end},
-        {"Asks",90,function(r) return r.price end,right=true},
-        {"Has",56,function(r) return r.qty end,"Copies this seller has listed.",right=true},
-        {"Status",270,function(r) return r.pick and "1" or r.skip and "3"..r.skip or r.off and "2" or "4" end,indent=16}},
+        {"Seller",164,function(r) return S.shortName(r.seller):lower() end},
+        {"Asks",78,function(r) return r.price end,right=true},
+        {"Has",44,function(r) return r.qty end,"Copies this seller has listed.",right=true},
+        {"Whispered before",142,function(r) local x=before(r);return x and x.at end,"When you last whispered this seller about this item, and your offer. Whispers about other items do not count here.",indent=16},
+        {"Status",174,function(r) return r.pick and "1" or r.skip and "3"..r.skip or r.off and "2" or "4" end,indent=16}},
         function(r)
+            local asked=before(r)
             local note=r.pick and color("good","Will be whispered") or color("muted",r.skip or r.off and "Skipped by you" or "Over your limit per item")
-            return "",r.skip and color("muted",S.shortName(r.seller)) or S.shortName(r.seller),S.money(r.price),tostring(r.qty),note
+            return "",r.skip and color("muted",S.shortName(r.seller)) or S.shortName(r.seller),S.money(r.price),tostring(r.qty),
+                asked and color("warn",ago(S.now()-asked.at)..(asked.offer and ", "..S.money(asked.offer) or "")) or color("muted","No"),note
         end,
         function(r) S.toggleSeller(r) end,nil,
         {on=function(r) return r.pick end,toggle=function(r) S.toggleSeller(r) end,open=function(r) return not r.skip end,
@@ -111,17 +120,20 @@ local function buildDeals(p)
             "At most "..S.set.maxSellers.." sellers per item, sent 2 seconds apart. "..S.cooldownNote()}
     end)
     return function()
-        local o,data=S.offer,S.candidates()
+        local o,data,starred=S.offer,S.shownDeals(),S.dealsView=="Favorites"
+        if view~=S.dealsView then view,deals.offset=S.dealsView,0 end
         deals.update(data,function(c) return o and c.id==o.id end)
         local age=S.snapshotAge()
-        count:SetText(age and age<=86400 and S.hiddenText() or "")
+        count:SetText(not (age and age<=86400) and "" or not starred and S.hiddenText()
+            or #data>0 and #data..(#data==1 and " favorite" or " favorites")..", whatever your limits. Click a star to remove it." or "")
         if #data>0 then none.set()
         elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
         elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
+        elseif starred then none.set("No favorites yet","Click the star in front of an item in the deals list to keep it here.","See all deals",function() S.show("Deals","Deals") end)
         else none.set("Nothing matches your limits right now","Lower the minimums or turn on more item types.","Open limits",adjust) end
 
         guide:SetShown(o==nil);chosen:SetShown(o~=nil)
-        tip:SetText(S.atAH and "Or check several items and click Whisper checked items." or color("warn","Open the auction house to load sellers."))
+        tip:SetText(S.atAH and "Or check several items and click Whisper checked items. A star adds an item to Favorites." or color("warn","Open the auction house to load sellers."))
         local q=o and S.offerQuote(o.item,o.amount)
         if o then
             icon.item(o.id)
@@ -133,7 +145,7 @@ local function buildDeals(p)
         resells.value:SetText(q and S.money(q.resale) or "--")
         gain.value:SetText(q and profit(q.profit) or "--")
         most.value:SetText(q and (q.max>0 and S.money(q.max) or color("warn","No price")) or "--")
-        if not o then U.show(amount,"") else U.show(amount,S.money(o.amount)) end
+        if not o then U.show(amount,"") else U.show(amount,o.amount and S.money(o.amount) or "") end
         amount:SetEnabled(o~=nil and not S.sending and not S.bulk);amount:SetAlpha(o and 1 or .5)
         sellers.update(o and o.rows or {},function(r) return r.pick end)
         local s,b=S.sending,S.bulk
@@ -142,7 +154,7 @@ local function buildDeals(p)
         send:SetText(s and not b and "Stop" or o and o.count>0 and "Whisper all ("..o.count..")" or "Whisper all")
         send.style(s and not b and "danger" or "primary")
         send:SetEnabled(not b and (s~=nil or o~=nil and o.count>0))
-        hide:SetEnabled(o~=nil and not s and not b)
+        hide:SetShown(not starred);hide:SetEnabled(o~=nil and not s and not b)
         local n=#S.checkedItems()
         bulk:SetText(b and "Stop" or n>0 and "Whisper checked items ("..n..")" or "Whisper checked items")
         bulk.style(b and "danger" or n>0 and "primary" or "normal")
@@ -155,7 +167,7 @@ local function buildSell(p)
     local picked
     local count=text(p,14,-14,560,"","muted")
     local all=U.check(p,W-250,-12,"Show everything I can sell, not only flips",214,function(on) S.sale.all=on;S.refresh() end)
-    local rows=U.list(p,10,-40,340,{
+    local rows=U.list(p,10,-40,134,{
         {"Item",250,function(g) return S.itemName(g.id,g.name):lower() end,icon=true},
         {"Qty",46,function(g) return g.qty end,right=true},
         {"You paid",92,function(g) return g.cost end,right=true},
@@ -170,7 +182,23 @@ local function buildSell(p)
         end,
         function(g) picked=g.text end,
         function(g) return g.id,g.name end)
-    local none=U.empty(rows.card,170,-120,600)
+    local none=U.empty(rows.card,170,-40,600)
+
+    -- Everyone else's listings of that item, cheapest first
+    local current
+    local market=text(p,14,-183,920,"","muted")
+    local listings=U.list(p,10,-200,180,{
+        {"Seller",330,function(r) return r.own and "" or r.seller and S.shortName(r.seller):lower() end,"WoW does not always send the name."},
+        {"Qty",60,function(r) return r.qty end,right=true},
+        {"Price each",130,function(r) return r.price end,right=true},
+        {"Note",406,function(r) return r.own and "0" or r.price end,indent=24}},
+        function(r)
+            local mine=current and current.price
+            return r.own and color("head","You") or r.seller and S.shortName(r.seller) or color("muted","--"),tostring(r.qty),S.money(r.price),
+                r.own and color("muted","Your listing") or mine and r.price<mine and color("warn","Cheaper than your price") or mine and r.price==mine and color("muted","Same as your price") or ""
+        end,
+        function() end)
+    local nobody=U.empty(listings.card,170,-60,600)
 
     -- The item that is listed next
     local card=panel(p,10,-388,940,130)
@@ -180,17 +208,23 @@ local function buildSell(p)
     local paid=U.stat(card,440,-10,150,"You paid")
     local gain=U.stat(card,604,-10,150,"Profit each","After the 5% auction house cut.")
     local fee=U.stat(card,768,-10,150,"Deposit","You get it back when the item sells.")
-    local current
     text(card,14,-61,60,"List for","muted")
-    local price=U.edit(card,66,-54,120,function(self) if current then S.setSalePrice(current,S.parseMoney(self:GetText())) end end)
-    text(card,206,-61,60,"Duration","muted")
-    local time_=U.segments(card,266,-54,{{AUCTION_DURATION_ONE or "Short",78},{AUCTION_DURATION_TWO or "Medium",78},{AUCTION_DURATION_THREE or "Long",78}},
+    -- changed means that the button does not show the typed price yet.
+    local changed,shown
+    local price=U.coins(card,66,-54,function(copper)
+        if not current then return end
+        -- The list is sorted by price, so keep the item that is being priced.
+        picked,changed=current.text,true
+        S.setSalePrice(current,copper)
+    end)
+    text(card,274,-61,60,"Duration","muted")
+    local time_=U.segments(card,328,-54,{{AUCTION_DURATION_ONE or "Short",70},{AUCTION_DURATION_TWO or "Medium",70},{AUCTION_DURATION_THREE or "Long",70}},
         function(i) S.set.duration=i;S.refresh() end)
-    local go=button(card,526,-50,400,"",U.guarded(price,function() if current then S.post(current) end end),"primary",32)
+    local go=button(card,560,-50,366,"",function() price.clearFocus();if current and not changed then S.post(current) end end,"primary",32)
     local status=para(card,14,-96,912,26,"","muted")
     return function()
         S.scanBags()
-        S.pricePass()
+        S.pricePass(picked)
         local chosen
         for _,g in ipairs(S.sale.rows) do if g.text==picked then chosen=g end end
         if not chosen then picked=nil end
@@ -203,8 +237,20 @@ local function buildSell(p)
         elseif not S.atAH then none.set("Open the auction house to list your items","Items you bought are priced against live listings here.")
         else none.set("Nothing to list","Items you buy by trade, COD or auction appear here.") end
         all:SetChecked(S.sale.all)
-        U.show(price,current and current.price and S.money(current.price) or "")
-        price:SetEnabled(current~=nil);price:SetAlpha(current and 1 or .5)
+        -- Half a price for one item must not end up on the next.
+        if shown~=(current and current.text) then price.clearFocus();shown,listings.offset=current and current.text,0 end
+        price.set(current and current.price);price.enable(current~=nil)
+        changed=false
+        local live=current and current.live
+        local sellers=live and live.rows or {}
+        listings.update(sellers,function(r) return r.own end)
+        market:SetText(current and "On the auction house now: "..S.colorName(current.id,current.name)
+            ..(#sellers>0 and "    "..#sellers..(#sellers==1 and " listing" or " listings")..", checked "..(S.now()-live.at<60 and "just now" or math.floor((S.now()-live.at)/60).."m ago") or "") or "")
+        if #sellers>0 or n==0 then nobody.set()
+        elseif not current then nobody.set("Click an item to see what others ask for it")
+        elseif not live then nobody.set("Looking up the listings...")
+        elseif live.failed then nobody.set("The listings could not be loaded",live.failed)
+        else nobody.set("Nobody is selling this right now") end
         time_.set(S.set.duration)
         icon:SetShown(current~=nil);if current then icon.item(current.id) end
         name:SetText(current and S.colorName(current.id,current.name) or "Click an item to list it")
@@ -276,30 +322,52 @@ local function tabButton(i,label,about)
     hint(b,label,function() return {about} end)
     return b
 end
--- The auction houses the service downloads, under the button that shows the current one.
-local function buildMarketMenu(under)
-    local menu,rows=nil,{}
-    local function draw()
-        local list=S.markets()
+-- Menus -----------------------------------------------------------------------
+local closeMenu=function() end
+-- Returns the function that opens the menu, or closes the one that is open. entries() returns {label,picked,run} for each line.
+local function dropdown(x,y,w,entries)
+    local cover,menu,rows=nil,nil,{}
+    return function()
+        if cover and cover:IsShown() then return closeMenu() end
+        closeMenu()
+        local list=entries()
+        if #list==0 then return end
+        if not cover then
+            -- A click anywhere else in the window only closes the menu.
+            cover=CreateFrame("Button",nil,win)
+            cover:SetAllPoints();cover:SetFrameStrata("DIALOG");cover:Hide()
+            cover:SetScript("OnClick",function() closeMenu() end)
+            menu=panel(cover,x,y,w,40,"raised","accent",true)
+            menu:EnableMouse(true)
+        end
         menu:SetHeight(#list*26+10)
-        for i,key in ipairs(list) do
-            local b=rows[i] or button(menu,5,-5-(i-1)*26,under.w-10,"",function() menu:Hide();S.useMarket(rows[i].key) end)
-            rows[i],b.key=b,key
-            b:SetText(S.marketTitle(key));b.style(key==S.market and "picked" or "ghost");b:Show()
+        for i,e in ipairs(list) do
+            local b=rows[i] or button(menu,5,-5-(i-1)*26,w-10,"",function() closeMenu();rows[i].run() end)
+            rows[i],b.run=b,e[3]
+            b:SetText(e[1]);b.style(e[2] and "picked" or "ghost");b:Show()
         end
         for i=#list+1,#rows do rows[i]:Hide() end
+        closeMenu=function() cover:Hide() end
+        cover:Show()
     end
-    under:SetScript("OnClick",function()
-        if #S.markets()==0 then return end
-        if not menu then
-            menu=panel(win,170,-35,under.w,40,"raised","accent",true)
-            menu:SetFrameStrata("DIALOG");menu:EnableMouse(true);menu:Hide()
-        end
-        if menu:IsShown() then menu:Hide() else draw();menu:Show() end
-    end)
-    return function() if menu then menu:Hide() end end
 end
-local closeMenu=function() end
+-- Makes the Deals tab a menu: its arrow opens it, and so does the tab itself when it is already open.
+local function buildDealsMenu(b)
+    local open=dropdown(10,-73,150,function()
+        local n=0
+        for _ in pairs(S.db.favorites) do n=n+1 end
+        local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
+        return {entry("All deals","Deals"),entry("Favorites ("..n..")","Favorites")}
+    end)
+    local arrow=CreateFrame("Button",nil,b)
+    arrow:SetPoint("TOPLEFT",76,0);arrow:SetSize(22,30)
+    local hi=arrow:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.10)
+    local t=arrow:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("CENTER",0,0);t:SetSize(9,8);t:SetTexture("Interface\\Buttons\\UI-SortArrow");t:SetTexCoord(0,.5625,0,1)
+    arrow:SetScript("OnClick",open);b.arrow=arrow
+    hint(arrow,"Deals",function() return {"Click to pick all deals or your favorites."} end)
+    b:SetScript("OnClick",function() if tab=="Deals" then open() else S.show("Deals") end end)
+end
 local function build()
     win=CreateFrame("Frame","ThriftyJenkinsWindow",UIParent,"BackdropTemplate")
     S.window=win
@@ -314,9 +382,12 @@ local function build()
     U.rect(win,1,-TOP+1,W-2,1,"line")
     U.icon(win,12,-9,22):SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
     text(win,42,-14,124,"Thrifty Jenkins","head","M")
-    win.market=button(win,170,-8,200,"")
-    win.market.w=200
-    closeMenu=buildMarketMenu(win.market)
+    -- The auction houses the service downloads, under the button that shows the current one.
+    win.market=button(win,170,-8,200,"",dropdown(170,-35,200,function()
+        local list={}
+        for i,key in ipairs(S.markets()) do list[i]={S.marketTitle(key),key==S.market,function() S.useMarket(key) end} end
+        return list
+    end))
     hint(win.market,"Auction house",function() return {"Click to switch between the houses your service downloads. Match your realm type and faction."} end)
     win.dot=win:CreateTexture(nil,"ARTWORK");win.dot:SetPoint("TOPLEFT",382,-17);win.dot:SetSize(6,6)
     win.age=text(win,394,-15,290)
@@ -327,6 +398,7 @@ local function build()
     pages={}
     -- Tabs first, so they stay above the pages.
     for i,t in ipairs(TABS) do pages[i]={title=t[1],button=tabButton(i,t[1],t[2])} end
+    buildDealsMenu(pages[1].button)
     for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,S.buildHistory,S.buildSettings}) do
         local page=CreateFrame("Frame",nil,win)
         page:SetPoint("TOPLEFT",0,-TOP);page:SetSize(W,U.PAGE);page:Hide()
@@ -334,12 +406,12 @@ local function build()
     end
     tab="Deals"
 end
--- section is a part of Settings.
+-- section is a part of Settings, or what Deals shows.
 function S.show(name,section)
     tab=name
     closeMenu()
     if name=="Sell" then S.sale.status=nil end
-    if section then S.settingsSection=section end
+    if section and name=="Deals" then S.setDealsView(section) elseif section then S.settingsSection=section end
     S.refresh()
 end
 function S.open()
@@ -352,6 +424,7 @@ function S.toggle()
 end
 local launcher
 function S.draw()
+    S.drawTradeChat()
     if win and win:IsShown() then
         applyScale()
         for _,page in ipairs(pages) do
@@ -361,6 +434,7 @@ function S.draw()
         end
         for _,page in ipairs(pages) do
             page.button.pick(page.title==tab)
+            if page.title=="Deals" then page.button:SetText(S.dealsView) end
             if page.title=="Chats" then page.button.badge.set(S.unread()) end
         end
         win.market:SetText(S.marketTitle(S.market))

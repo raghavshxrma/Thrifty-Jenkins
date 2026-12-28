@@ -162,6 +162,11 @@ S.kinds={
     {"pets","Pets & mounts"},{"gearUnknown","Unknown source","Gear that is not in the item catalog. It may be crafted, so check material costs before buying."},
     {"rest","Everything else","Crafting materials, consumables, bags and the like."},
 }
+-- Gear that is listed in full, whatever the limits and the kinds above say. Anything on the auction house can be bound on equip only.
+S.tiers={
+    {"boeMid","Mid tier BoE","Every rare (blue) weapon, shield, trinket and piece of armor or jewelry on the auction house."},
+    {"boeHigh","High tier BoE","Every epic (purple) weapon, shield, trinket and piece of armor or jewelry on the auction house."},
+}
 -- The gear entries are settings. The others are on unless S.db.skipKinds holds them.
 function S.kindOn(key)
     if S.defaults[key]~=nil then return S.set[key] end
@@ -220,6 +225,64 @@ function S.kindShown(item)
     if roll=="r" or suffixed(item.name) or (not code and key=="gearGreen") then return false end
     return key~=nil and S.set[key]
 end
+local tierOf={[3]="boeMid",[4]="boeHigh",[5]="boeHigh"}
+local codeQuality={b=3,e=4}
+-- The entry of S.tiers an item belongs to, or nil.
+function S.tier(item)
+    if not gear[S.kind(item)] then return end
+    local quality=item.quality
+    -- The snapshot does not know the quality of items it has no name for.
+    if item.name:find("^Item %d+$") then
+        local code=foreverCode[item.id] or S.watchCatalog[item.id]
+        quality=select(3,S.itemInfo(item.id)) or code and codeQuality[code:match("/(.)")] or quality
+    end
+    return tierOf[quality]
+end
+local function tierOn(item)
+    if not S.set.boeMid and not S.set.boeHigh then return false end
+    local tier=S.tier(item)
+    return tier~=nil and S.set[tier]
+end
+
+-- One price for several random suffixes says nothing about any of them.
+local function mixed(item)
+    local code=S.watchCatalog[item.id]
+    if S.db.variants[item.id] then return true end
+    if code then return code:match("/.(.)")=="r" end
+    return suffixed(item.name)~=nil
+end
+-- A row for any item: a deal as S.evaluate returns it, or one with why, the reason it is not a deal.
+-- The offer of the latter ignores the budget but not Lowest offer %, so its profit can be negative.
+-- It has no offer when the resale value is unknown.
+function S.row(item)
+    local c,why
+    if not item.ask then why="Not in the latest prices"
+    elseif mixed(item) then why="Prices mix different random suffixes"
+    else c,why=S.evaluate(item) end
+    if c then return c end
+    local live=S.live[item.id]
+    local ask=live and live.first or item.ask
+    local resale=ask and not mixed(item) and S.resale(item)
+    if resale then
+        local lowest=ask*S.set.lowPct/100
+        local price=math.max(lowest,math.min(S.maxBuy(resale)*.96,ask*S.set.openPct/100))
+        local offer=S.nice(price)
+        c=S.offerQuote(item,offer<lowest and math.ceil(price) or offer)
+    end
+    c=c or {}
+    c.id,c.item,c.ask,c.why=item.id,item,ask,why
+    c.volatile=item.low and item.high and item.high>item.low*2.5 or false
+    local trend=S.trend(item.id)
+    c.falling=trend and trend<=.9 or false
+    return c
+end
+-- Deals first, by score. The others by profit, and those without a known profit last.
+local function better(a,b)
+    if (a.why==nil)~=(b.why==nil) then return a.why==nil end
+    local x,y=a.score or a.profit,b.score or b.profit
+    if x~=y then return x~=nil and (y==nil or x>y) end
+    return a.id<b.id
+end
 -- Ranking reads thousands of rows, so it is reused until something changes.
 local ranked,rankedAt
 function S.rerank() ranked=nil;S.refresh() end
@@ -235,8 +298,14 @@ function S.candidates()
     local hidden=S.db.hidden
     for id,item in pairs(S.items) do
         if hidden[id] and S.now()-hidden[id]>DAY then hidden[id]=nil end
-        local c,_,why=S.evaluate(item)
-        if c or why then
+        local all=tierOn(item)
+        local c,_,why
+        if not all then c,_,why=S.evaluate(item)
+        elseif hidden[id] then count("you")
+        else
+            list[#list+1]=S.row(item)
+        end
+        if not all and (c or why) then
             local on=S.kindShown(item)
             -- Counted under a setting only if changing that setting could bring the item back.
             if not on then if c and not hidden[id] then count("types") end
@@ -245,15 +314,41 @@ function S.candidates()
             else list[#list+1]=c end
         end
     end
-    table.sort(list,function(a,b) if a.score~=b.score then return a.score>b.score end return a.id<b.id end)
+    table.sort(list,better)
     return list
 end
--- "12 deals. Hidden: 300 below your minimums, 9 over budget"
+
+-- Favorites are shared by all characters and auction houses. The name is kept for when nobody sells the item.
+function S.isFavorite(id) return S.db.favorites[id]~=nil end
+function S.toggleFavorite(item)
+    S.db.favorites[item.id]=not S.isFavorite(item.id) and {name=item.name,quality=item.quality} or nil
+    S.refresh()
+end
+-- Every favorite, whatever the limits.
+function S.favorites()
+    local list,age={},S.snapshotAge()
+    if not age or age>DAY then return list end
+    for id,f in pairs(S.db.favorites) do
+        list[#list+1]=S.row(S.items[id] or {id=id,name=f.name,quality=f.quality,listed=0,sold=0})
+    end
+    table.sort(list,better)
+    return list
+end
+-- What the Deals tab shows: "Deals" or "Favorites".
+S.dealsView="Deals"
+function S.setDealsView(view)
+    -- Checked rows that are out of sight must not be whispered.
+    if view~=S.dealsView and not S.bulk then S.checked={} end
+    S.dealsView=view
+end
+function S.shownDeals() return S.dealsView=="Favorites" and S.favorites() or S.candidates() end
+-- "12 deals shown. Hidden: 300 below your minimums, 9 over budget"
 function S.hiddenText()
-    local n,parts=#S.candidates(),{}
+    local n,others,parts=0,0,{}
+    for _,c in ipairs(S.candidates()) do if c.why then others=others+1 else n=n+1 end end
     for _,w in ipairs({{"minimums","below your minimums"},{"slow","sell too slowly"},{"budget","over budget"},{"types","by item type"},{"you","by you"}}) do
         local k=S.leftOut[w[1]]
         if k then parts[#parts+1]=k.." "..w[2] end
     end
-    return n..(n==1 and " deal" or " deals").." shown."..(#parts>0 and " Hidden: "..table.concat(parts,", ").."." or "")
+    return n..(n==1 and " deal" or " deals")..(others>0 and " and "..others.." more BoE" or "").." shown."..(#parts>0 and " Hidden: "..table.concat(parts,", ").."." or "")
 end

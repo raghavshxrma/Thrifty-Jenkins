@@ -35,6 +35,110 @@ local filters={
     {"Closed",60,function(t) return t.state=="closed" end},
 }
 
+-- The messages of a chat, as bubbles that scroll. widest is the widest bubble text, and retry(entry) runs at a click on a
+-- message that was not delivered. Frames are reused, and rebuilt only when something changed.
+local function conversation(parent,x,top,wide,tall,widest,retry)
+    local scroll=CreateFrame("ScrollFrame",nil,parent)
+    scroll:SetPoint("TOPLEFT",x,top);scroll:SetSize(wide,tall);scroll:EnableMouseWheel(true)
+    local inner=CreateFrame("Frame",nil,scroll);inner:SetSize(wide,tall);scroll:SetScrollChild(inner)
+    local bubbles,labels,at,range={},{},0,0
+    local latest=button(parent,x+wide/2-75,top-tall+30,150,"Jump to latest",function() at=range;scroll:SetVerticalScroll(at);S.refresh() end,"primary")
+    local track=ui.scrollbar(parent,x+wide-4,top-2,tall-4,function(to) at=to;scroll:SetVerticalScroll(at);S.refresh() end)
+    latest:SetFrameLevel(scroll:GetFrameLevel()+20)
+    scroll:SetScript("OnMouseWheel",function(_,d) at=math.max(0,math.min(range,at-d*45));scroll:SetVerticalScroll(at);S.refresh() end)
+    local function bubble(i)
+        if bubbles[i] then return bubbles[i] end
+        local b=panel(inner,0,0,10,10,"panel",false)
+        b.t=b:CreateFontString(nil,"OVERLAY",(S.font("text","M")))
+        b.t:SetPoint("TOPLEFT",10,-7);b.t:SetJustifyH("LEFT");b.t:SetWordWrap(true)
+        b:SetHyperlinksEnabled(true)
+        b:SetScript("OnHyperlinkEnter",function(self,link) GameTooltip:SetOwner(self,"ANCHOR_CURSOR");GameTooltip:SetHyperlink(link);GameTooltip:Show() end)
+        b:SetScript("OnHyperlinkLeave",function() GameTooltip:Hide() end)
+        b:SetScript("OnMouseUp",function() if b.entry and b.entry.failed then retry(b.entry) end end)
+        bubbles[i]=b
+        return b
+    end
+    local function layout(t)
+        local y,nb,nl=8,0,0
+        local function label(str,side)
+            nl=nl+1
+            local l=labels[nl] or text(inner,0,0,wide-36,"","muted")
+            labels[nl]=l
+            l:ClearAllPoints();l:SetPoint("TOPLEFT",12,-y);l:SetJustifyH(side);l:SetText(str);l:Show()
+            y=y+15
+        end
+        local function put(str,mine,entry)
+            nb=nb+1
+            local b=bubble(nb)
+            b.entry=entry
+            local role=entry and entry.failed and "failed" or mine and "mine" or "raised"
+            str=S.tint(str,role)
+            b.t:SetWidth(widest);b.t:SetText(str)
+            local w=math.min(widest,math.ceil(b.t:GetUnboundedStringWidth())+2)
+            b.t:SetWidth(w)
+            local h=math.ceil(b.t:GetStringHeight())+14
+            b:ClearAllPoints();b:SetSize(w+20,h)
+            b:SetPoint("TOPLEFT",mine and wide-w-44 or 12,-y)
+            local c=S.theme[role]
+            b:SetBackdropColor(c[1],c[2],c[3],entry and not entry.failed and .55 or 1)
+            b:EnableMouse(true);b:Show()
+            y=y+h+3
+        end
+        local day,side,last
+        local out,done=t.outbox or {},0
+        -- Undelivered messages keep their place in time.
+        local function pending(before)
+            while out[done+1] and (not before or out[done+1].at<before) do
+                done=done+1
+                local o=out[done]
+                put(o.text,true,o)
+                label(o.failed and color("bad",o.failed..". Click the message to try again.") or "Sending...","RIGHT")
+                side=nil
+            end
+        end
+        for _,m in ipairs(t.msgs) do
+            pending(m.at)
+            local d,mine=date("%Y%j",m.at),m.me and true or false
+            if d~=day then
+                label(d==date("%Y%j",S.now()) and "Today" or date("%A, %b %d",m.at),"CENTER")
+                day,side=d,nil
+            end
+            -- One heading per burst of messages, like other messengers.
+            if side~=mine or m.at-last>300 then
+                y=y+5
+                label((mine and "" or S.shortName(t.seller).."  ")..S.clock(m.at),mine and "RIGHT" or "LEFT")
+            end
+            put(m.text,mine)
+            side,last=mine,m.at
+        end
+        pending()
+        if t.msgs[1] and t.msgs[#t.msgs].me and not (t.outbox and t.outbox[1]) then label("Delivered","RIGHT") end
+        for i=nb+1,#bubbles do bubbles[i]:Hide() end
+        for i=nl+1,#labels do labels[i]:Hide() end
+        inner:SetHeight(math.max(tall,y+6))
+        return math.max(0,y+6-tall)
+    end
+    local drawn,stamp
+    local v={}
+    function v.toEnd() at=math.huge end
+    function v.update(t)
+        local out={}
+        for _,o in ipairs(t.outbox or {}) do out[#out+1]=o.text..(o.failed or "") end
+        local m=t.msgs[#t.msgs]
+        local now=table.concat({#t.msgs,m and m.at or 0,m and m.text or "",date("%j",S.now()),S.set.theme,S.set.accent,table.concat(out,"\n")},"/")
+        if drawn~=t or stamp~=now then
+            local follow=drawn~=t or at>=range-4
+            range=layout(t)
+            at=follow and range or math.min(at,range)
+            scroll:SetVerticalScroll(at)
+            drawn,stamp=t,now
+        end
+        latest:SetShown(at<range-40)
+        track.set(at,tall,tall+range)
+    end
+    return v
+end
+
 function S.buildMessenger(p)
     local current,problem,filter,query,offset=nil,nil,1,"",0
     local drafts=setmetatable({},{__mode="k"})
@@ -140,87 +244,7 @@ function S.buildMessenger(p)
         prices[i]=ui.stat(card,236+(i-1)*86,-9,84,c[1],c[2])
     end
 
-    -- Messages. Frames are reused, and rebuilt only when something changed.
-    local scroll=CreateFrame("ScrollFrame",nil,body)
-    scroll:SetPoint("TOPLEFT",RIGHT,-106);scroll:SetSize(WIDE,VIEW);scroll:EnableMouseWheel(true)
-    local inner=CreateFrame("Frame",nil,scroll);inner:SetSize(WIDE,VIEW);scroll:SetScrollChild(inner)
-    local bubbles,labels,at,range={},{},0,0
-    local latest=button(body,RIGHT+WIDE/2-75,-356,150,"Jump to latest",function() at=range;scroll:SetVerticalScroll(at);S.refresh() end,"primary")
-    local track=ui.scrollbar(body,ui.W-14,-108,VIEW-4,function(to) at=to;scroll:SetVerticalScroll(at);S.refresh() end)
-    latest:SetFrameLevel(scroll:GetFrameLevel()+20)
-    scroll:SetScript("OnMouseWheel",function(_,d) at=math.max(0,math.min(range,at-d*45));scroll:SetVerticalScroll(at);S.refresh() end)
-    local function bubble(i)
-        if bubbles[i] then return bubbles[i] end
-        local b=panel(inner,0,0,10,10,"panel",false)
-        b.t=b:CreateFontString(nil,"OVERLAY",(S.font("text","M")))
-        b.t:SetPoint("TOPLEFT",10,-7);b.t:SetJustifyH("LEFT");b.t:SetWordWrap(true)
-        b:SetHyperlinksEnabled(true)
-        b:SetScript("OnHyperlinkEnter",function(self,link) GameTooltip:SetOwner(self,"ANCHOR_CURSOR");GameTooltip:SetHyperlink(link);GameTooltip:Show() end)
-        b:SetScript("OnHyperlinkLeave",function() GameTooltip:Hide() end)
-        b:SetScript("OnMouseUp",function() if b.entry and b.entry.failed then local e=b.entry;act(function() return S.retry(current,e) end) end end)
-        bubbles[i]=b
-        return b
-    end
-    local function layout(t)
-        local y,nb,nl=8,0,0
-        local function label(str,side)
-            nl=nl+1
-            local l=labels[nl] or text(inner,0,0,WIDE-36,"","muted")
-            labels[nl]=l
-            l:ClearAllPoints();l:SetPoint("TOPLEFT",12,-y);l:SetJustifyH(side);l:SetText(str);l:Show()
-            y=y+15
-        end
-        local function put(str,mine,entry)
-            nb=nb+1
-            local b=bubble(nb)
-            b.entry=entry
-            local role=entry and entry.failed and "failed" or mine and "mine" or "raised"
-            str=S.tint(str,role)
-            b.t:SetWidth(BUBBLE);b.t:SetText(str)
-            local w=math.min(BUBBLE,math.ceil(b.t:GetUnboundedStringWidth())+2)
-            b.t:SetWidth(w)
-            local h=math.ceil(b.t:GetStringHeight())+14
-            b:ClearAllPoints();b:SetSize(w+20,h)
-            b:SetPoint("TOPLEFT",mine and WIDE-w-44 or 12,-y)
-            local c=S.theme[role]
-            b:SetBackdropColor(c[1],c[2],c[3],entry and not entry.failed and .55 or 1)
-            b:EnableMouse(true);b:Show()
-            y=y+h+3
-        end
-        local day,side,last
-        local out,done=t.outbox or {},0
-        -- Undelivered messages keep their place in time.
-        local function pending(before)
-            while out[done+1] and (not before or out[done+1].at<before) do
-                done=done+1
-                local o=out[done]
-                put(o.text,true,o)
-                label(o.failed and color("bad",o.failed..". Click the message to try again.") or "Sending...","RIGHT")
-                side=nil
-            end
-        end
-        for _,m in ipairs(t.msgs) do
-            pending(m.at)
-            local d,mine=date("%Y%j",m.at),m.me and true or false
-            if d~=day then
-                label(d==date("%Y%j",S.now()) and "Today" or date("%A, %b %d",m.at),"CENTER")
-                day,side=d,nil
-            end
-            -- One heading per burst of messages, like other messengers.
-            if side~=mine or m.at-last>300 then
-                y=y+5
-                label((mine and "" or S.shortName(t.seller).."  ")..S.clock(m.at),mine and "RIGHT" or "LEFT")
-            end
-            put(m.text,mine)
-            side,last=mine,m.at
-        end
-        pending()
-        if t.msgs[1] and t.msgs[#t.msgs].me and not (t.outbox and t.outbox[1]) then label("Delivered","RIGHT") end
-        for i=nb+1,#bubbles do bubbles[i]:Hide() end
-        for i=nl+1,#labels do labels[i]:Hide() end
-        inner:SetHeight(math.max(VIEW,y+6))
-        return math.max(0,y+6-VIEW)
-    end
+    local talk=conversation(body,RIGHT,-106,WIDE,VIEW,BUBBLE,function(e) act(function() return S.retry(current,e) end) end)
 
     -- Suggested replies ---------------------------------------------------------
     local step=panel(body,RIGHT,-392,WIDE,72)
@@ -245,7 +269,7 @@ function S.buildMessenger(p)
         act(function()
             local message=reply:GetText():gsub("[\r\n]+"," "):match("^%s*(.-)%s*$")
             local ok,why=S.whisper(current,message)
-            if ok then drafts[current]=nil;reply:SetText("");at=math.huge end
+            if ok then drafts[current]=nil;reply:SetText("");talk.toEnd() end
             return ok,why
         end)
     end
@@ -257,7 +281,7 @@ function S.buildMessenger(p)
         placeholder:SetShown(self:GetText()=="")
     end)
 
-    local drawn,stamp
+    local drawn
     local function drawList()
         local first,rest,replied={},{},false
         for _,t in ipairs(S.threads()) do
@@ -311,7 +335,7 @@ function S.buildMessenger(p)
         if current then none.set()
         elseif shown[1] then none.set("Select a chat on the left")
         elseif S.threads()[1] then none.set("Sellers appear here when they reply","Replies also pop up on screen while you do something else.")
-        else none.set("No conversations yet","Whisper sellers from the Deals tab. Their replies appear here.","Find deals",function() S.show("Deals") end) end
+        else none.set("No conversations yet","Whisper sellers from the Deals tab. Their replies appear here.","Find deals",function() S.show("Deals","Deals") end) end
         if not current then return end
         local t=current
         local who=S.shortName(t.seller)
@@ -332,20 +356,8 @@ function S.buildMessenger(p)
         prices[4].value:SetText(S.money(t.max))
         prices[5].value:SetText(ui.profit(gain))
 
-        local out={}
-        for _,o in ipairs(t.outbox or {}) do out[#out+1]=o.text..(o.failed or "") end
-        local m=t.msgs[#t.msgs]
-        local now=table.concat({#t.msgs,m and m.at or 0,m and m.text or "",date("%j",S.now()),S.set.theme,S.set.accent,table.concat(out,"\n")},"/")
-        if drawn~=t or stamp~=now then
-            local follow=drawn~=t or at>=range-4
-            if drawn~=t then reply:SetText(drafts[t] or "") end
-            range=layout(t)
-            at=follow and range or math.min(at,range)
-            scroll:SetVerticalScroll(at)
-            drawn,stamp=t,now
-        end
-        latest:SetShown(at<range-40)
-        track.set(at,VIEW,VIEW+range)
+        if drawn~=t then reply:SetText(drafts[t] or "");drawn=t end
+        talk.update(t)
         placeholder:SetText("Message "..who);placeholder:SetShown(reply:GetText()=="")
 
         local label,fn,why=S.suggest(t)
@@ -423,3 +435,82 @@ function S.drawToast(reading)
     toast.last:SetText(toast.problem and color("bad",toast.problem) or lastLine(newest));toast.icon.item(newest.id);toast.item:SetText(S.itemName(newest.id,newest.name))
     toast:Show()
 end
+
+-- Beside the trade window -------------------------------------------------------
+-- The chat with the seller you are trading with, the price and the profit. Only for sellers you whispered.
+-- Which price counts: its label and the price for one copy.
+local function deal(t)
+    if t.state=="agreed" or S.isBought(t) then return "Agreed price",t.offer end
+    if t.state=="replied" and t.intent=="yes" then return "They accept",t.offer end
+    if t.state=="replied" and t.counter then return "They want",t.counter end
+    return "Your offer",t.offer
+end
+local box
+local function buildTradeChat()
+    local w,h=320,440
+    box=panel(UIParent,0,0,w,h,"panel","accent",true)
+    box:SetFrameStrata("HIGH");box:SetToplevel(true);box:EnableMouse(true);box:SetClampedToScreen(true)
+    box.w=w
+    box.name=text(box,14,-12,200,"","text","M")
+    box.state=text(box,206,-13,70,"",nil,nil,"RIGHT")
+    local x=button(box,w-28,-6,22,"x",S.hideTradeChat,"ghost",22)
+    hint(x,"Close",function() return {"Until the next trade. The chat stays in Chats."} end)
+    box.icon=ui.icon(box,14,-36,28)
+    box.item=para(box,50,-37,256,28,"")
+    box.price=ui.stat(box,14,-74,96,"","For one copy.")
+    box.resale=ui.stat(box,114,-74,96,"Resells for","What one copy should resell for, before the 5% cut.")
+    box.profit=ui.stat(box,214,-74,92,"Profit","What you make on one copy at that price, after the 5% cut.")
+    box.check=para(box,14,-112,w-28,28)
+    ui.rect(box,1,-144,w-2,1,"line")
+    box.talk=conversation(box,0,-146,w-6,250,220,function(e) S.retry(box.thread,e) end)
+    local reply=ui.edit(box,14,-406,w-28,function(self)
+        local message=self:GetText():match("^%s*(.-)%s*$")
+        if message=="" then return end
+        local ok,why=S.whisper(box.thread,message)
+        box.problem=not ok and why or nil
+        if ok then self:SetText("");box.talk.toEnd() end
+        S.refresh()
+    end)
+    reply:SetMaxBytes(256)
+    local empty=text(reply,8,-7,w-50,"","faint")
+    reply:SetScript("OnTextChanged",function(self) empty:SetShown(self:GetText()=="") end)
+    box.reply,box.empty=reply,empty
+end
+-- Right of the trade window, or left of it when there is no room.
+local function placeTradeChat()
+    local frame=TradeFrame
+    box:ClearAllPoints()
+    if not frame then return box:SetPoint("RIGHT",UIParent,"RIGHT",-60,0) end
+    local edge=frame:GetRight()
+    local room=not edge or edge*frame:GetEffectiveScale()+(box.w+8)*box:GetEffectiveScale()<=UIParent:GetWidth()*UIParent:GetEffectiveScale()
+    if room then box:SetPoint("TOPLEFT",frame,"TOPRIGHT",8,0) else box:SetPoint("TOPRIGHT",frame,"TOPLEFT",-8,0) end
+end
+function S.drawTradeChat()
+    local t,offer=S.trading()
+    if not t then if box then box.reply:ClearFocus();box:Hide();box.thread=nil end return end
+    if not box then buildTradeChat() end
+    if box.thread~=t then box.thread,box.problem=t,nil;box.reply:SetText("") end
+    box:SetScale(S.scale()/100)
+    placeTradeChat()
+    -- You are reading it here.
+    t.unread=nil
+    local st=S.states[t.state] or S.states.closed
+    box.name:SetText(S.shortName(t.seller));box.state:SetText(color(st[2],st[1]))
+    box.icon.item(t.id);box.item:SetText(S.colorName(t.id,t.name))
+    local label,price=deal(t)
+    box.price.title:SetText(label);box.price.value:SetText(color("head",S.money(price)))
+    box.resale.value:SetText(S.money(t.resale));box.profit.value:SetText(ui.profit(S.net(t.resale)-price))
+    local say
+    if box.problem then say=color("bad",box.problem)
+    elseif not offer then say=color("muted","Compared with the trade once their item and your gold are in it.")
+    elseif offer.id~=t.id then say=color("bad","CAREFUL: this trade is for "..offer.name..", not "..t.name..".")
+    elseif offer.cost>price*offer.qty then say=color("bad","CAREFUL: you are paying "..S.money(offer.cost).." for "..offer.qty.."x, not "..S.money(price*offer.qty)..".")
+    else say=color("good","This trade matches: "..offer.qty.."x for "..S.money(offer.cost)..".") end
+    box.check:SetText(say)
+    box.empty:SetText("Message "..S.shortName(t.seller));box.empty:SetShown(box.reply:GetText()=="")
+    box:Show()
+    box.talk.update(t)
+end
+-- WoW has no single event for everything that can change in a trade.
+local lastTrade=0
+S.onTick(function(now) if box and box:IsShown() and now-lastTrade>.5 then lastTrade=now;S.refresh() end end)
