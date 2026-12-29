@@ -206,7 +206,7 @@ local function buildSell(p)
     local rows=U.list(p,10,-40,134,{
         {"Item",250,function(g) return S.itemName(g.id,g.name):lower() end,icon=true},
         {"Qty",46,function(g) return g.qty end,right=true},
-        {"You paid",92,function(g) return g.cost end,right=true},
+        {"You paid",92,function(g) return g.cost end,"What you paid for this copy. With several copies of an item, the newest purchases are the ones in your bags. Copies you already sold do not count.",right=true},
         {"Lowest now",94,function(g) return g.live and g.live.first end,"The cheapest listing on the auction house right now.",right=true},
         {"List for",92,function(g) return g.price end,right=true},
         {"Profit each",92,function(g) return g.cost and g.price and S.net(g.price)-g.cost end,"After the 5% auction house cut.",right=true},
@@ -216,7 +216,7 @@ local function buildSell(p)
             return S.colorName(g.id,g.name),tostring(g.qty),g.cost and S.money(g.cost) or "--",lowest,color("head",S.money(g.price)),
                 g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",g.note or "")
         end,
-        function(g) picked=g.text end,
+        function(g) picked=g.copy end,
         function(g) return g.id,g.name end)
     local none=U.empty(rows.card,170,-40,600)
 
@@ -250,7 +250,7 @@ local function buildSell(p)
     local price=U.coins(card,66,-54,function(copper)
         if not current then return end
         -- The list is sorted by price, so keep the item that is being priced.
-        picked,changed=current.text,true
+        picked,changed=current.copy,true
         S.setSalePrice(current,copper)
     end)
     text(card,274,-61,60,"Duration","muted")
@@ -262,10 +262,10 @@ local function buildSell(p)
         S.scanBags()
         S.pricePass(picked)
         local chosen
-        for _,g in ipairs(S.sale.rows) do if g.text==picked then chosen=g end end
+        for _,g in ipairs(S.sale.rows) do if g.copy==picked then chosen=g end end
         if not chosen then picked=nil end
         current=chosen or S.nextSale()
-        rows.update(S.sale.rows,function(g) return current and g.text==current.text end)
+        rows.update(S.sale.rows,function(g) return current and g.copy==current.copy end)
         local n,ready=#S.sale.rows,0
         for _,g in ipairs(S.sale.rows) do if S.ready(g) then ready=ready+1 end end
         count:SetText(n>0 and n..(n==1 and " item" or " items").." in your bags, "..ready.." ready to list." or "")
@@ -274,7 +274,7 @@ local function buildSell(p)
         else none.set("Nothing to list","Items you buy by trade, COD or auction appear here.") end
         all:SetChecked(S.sale.all)
         -- Half a price for one item must not end up on the next.
-        if shown~=(current and current.text) then price.clearFocus();shown,listings.offset=current and current.text,0 end
+        if shown~=(current and current.copy) then price.clearFocus();shown,listings.offset=current and current.copy,0 end
         price.set(current and current.price);price.enable(current~=nil)
         changed=false
         local live=current and current.live

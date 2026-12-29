@@ -28,14 +28,18 @@ local function placeText(t,unknown)
     return (place.area and color("text",place.area) or color("muted",online and "Location not found" or "Not found, may be offline"))
         ..(age>=60 and color("muted","  "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago") or "")
 end
+local LETTER="Interface\\Icons\\INV_Letter_15" -- for a chat without an item
+local function itemText(t) return t.id and S.colorName(t.id,t.name) or "" end
 local function waiting(t) return t.unread or t.state=="replied" or t.state=="agreed" end
 -- Label, width, test. Closed chats leave the first list once read, but a search there still finds them.
 local filters={
-    {"All",38,function(t,query) return t.state~="closed" or t.unread or query~="" end},
-    {"Unread",58,function(t) return t.unread end},
-    {"Pinned",78,function(t) return t.pinned end},
-    {"Closed",60,function(t) return t.state=="closed" end},
+    {"All",79,function(t,query) return t.state~="closed" or t.unread or query~="" end},
+    {"Pinned",79,function(t) return t.pinned end},
+    {"External",79,function(t,query) return t.external and (t.state~="closed" or t.unread or query~="") end},
 }
+-- Not in the row of tabs, but behind a button below the list.
+local CLOSED=#filters+1
+local closedFilter={"Closed",0,function(t) return t.state=="closed" end}
 
 -- The messages of a chat, as bubbles that scroll. widest is the widest bubble text, and retry(entry) runs at a click on a
 -- message that was not delivered. Frames are reused, and rebuilt only when something changed.
@@ -184,7 +188,12 @@ function S.buildMessenger(p)
     local side=panel(p,1,0,268,ui.PAGE-1,"side",false)
     ui.rect(side,267,0,1,ui.PAGE-1,"line")
     ui.search(side,LEFT,-10,247,"Search name or item",function(str) query=str;S.refresh() end)
-    local tabs=ui.segments(side,LEFT,-40,filters,function(i) filter,offset=i,0;locate();S.refresh() end,22)
+    local tabs=ui.segments(side,LEFT,-40,filters,function(i) filter,offset=i,0;locate();S.refresh() end,22,5)
+    for i,symbol in ipairs({"chat","pin","person"}) do tabs[i].mark(symbol) end
+    hint(tabs[3],"External",function() return {"Everyone who whispered you without an offer from you, about one of your auctions or anything else."} end)
+    -- How many of them have something new, on the corner of the tab.
+    local fresh=panel(tabs[3],65,5,18,14,"accent",false)
+    fresh.n=text(fresh,0,-2,18,"","onAccent",nil,"CENTER")
     local area=CreateFrame("Frame",nil,side)
     area:SetPoint("TOPLEFT",0,-70);area:SetSize(267,424);area:EnableMouseWheel(true)
     local bar=ui.scrollbar(side,258,-72,418,function(to) offset=math.floor(to+.5);S.refresh() end)
@@ -211,60 +220,68 @@ function S.buildMessenger(p)
         rows[i]=r
     end
     -- Only there while there is something to tidy up.
-    local sweep=button(side,LEFT,-498,247,"",function()
+    local archive=button(side,LEFT+153,-498,94,"",function() filter,offset=filter==CLOSED and 1 or CLOSED,0;locate();S.refresh() end,nil,22)
+    hint(archive,"Closed chats",function() return {filter==CLOSED and "Click to go back to all chats." or "Shows the chats you closed. Open one to reopen it."} end)
+    local sweep=button(side,LEFT,-498,149,"",function()
         S.closeOld()
         if current and current.state=="closed" then current,problem=nil,nil end
     end,nil,22)
     hint(sweep,"Close old chats",function() return {"Closes every chat with no activity for 24 hours, without sending anything.",
         "Unread replies, agreed deals and pinned chats stay open."} end)
-    local noneLeft=para(area,16,-20,230,30,"","muted",nil,"CENTER")
+    local noneLeft=para(area,16,-20,230,90,"","muted",nil,"CENTER")
 
     -- Conversation ------------------------------------------------------------
     local none=ui.empty(p,RIGHT+40,-200,WIDE-80)
     local body=CreateFrame("Frame",nil,p);body:SetPoint("TOPLEFT",0,0);body:SetSize(ui.W,ui.PAGE)
     local lit=ui.light(body,RIGHT,-13)
-    local name=text(body,RIGHT+15,-9,ui.W-445-RIGHT,"","text","L")
+    local name=text(body,RIGHT+15,-9,ui.W-245-RIGHT,"","text","L")
     local state=text(body,RIGHT,-31,60)
     local where=CreateFrame("Button",nil,body)
-    where:SetPoint("TOPLEFT",RIGHT+62,-27);where:SetSize(ui.W-430-RIGHT-62,18)
-    where.t=text(where,0,-4,ui.W-430-RIGHT-62)
+    where:SetPoint("TOPLEFT",RIGHT+62,-27);where:SetSize(ui.W-230-RIGHT-62,18)
+    where.t=text(where,0,-4,ui.W-230-RIGHT-62)
     where:SetScript("OnClick",function() if current then S.locate(current,true) end end)
     hint(where,"Location",function() return {"Where this player was when last looked up. The dot is green while they are online, and is checked every 15 seconds.",
         "WoW looks up a location only when you click. Any click on this page updates one that is older than 15 seconds."} end)
-    local pin=button(body,ui.W-422,-12,58,"",function()
-        if current then current.pinned=not current.pinned or nil;S.refresh() end
+    -- What to do with this seller, from left to right.
+    local function tool(i,fn,tip) return ui.round(body,ui.W-218+(i-1)*36,-11,28,function() if current then fn(current) end end,tip) end
+    local decline=tool(1,function(t) S.setDeclined(t,not S.declined(t)) end,function()
+        if current and S.declined(current) then return {"They count as a no for this item and are skipped. Click if that is wrong, so they can get an offer again."} end
+        return {"For an answer that means no without saying so. They are skipped for this item from now on, like after a no. Nothing is sent."}
     end)
-    hint(pin,"Pin",function() return {"Keeps this chat in the Pinned tab, also after it is closed, until you unpin it."} end)
-    local flipper=button(body,ui.W-358,-12,104,"",function()
-        if not current then return end
-        if S.db.flippers[current.key] then S.removeFlipper(current.key) else S.addFlippers(current.seller) end
-    end)
-    hint(flipper,"Known flippers",function() return {"Known flippers are left out of the sellers of every item and never get another offer. You can still chat here.",
+    local pin=tool(2,function(t)
+        t.pinned=not t.pinned or nil
+        if t.pinned then S.reopen(t) end
+        S.refresh()
+    end,function() return {"Keeps this chat in the Pinned tab until you unpin or close it."} end)
+    local flipper=tool(3,function(t)
+        if S.db.flippers[t.key] then S.removeFlipper(t.key) else S.addFlippers(t.seller) end
+    end,function() return {"Known flippers are left out of the sellers of every item and never get another offer. You can still chat here.",
         "The whole list is in Settings, General."} end)
-    local invite=button(body,ui.W-248,-12,70,"Invite",function() if current then (C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit)(current.seller) end end)
-    hint(invite,"Invite to group",function() return {"Makes it easier to meet up and trade."} end)
-    local done=button(body,ui.W-172,-12,86,"Close chat",function()
-        if not current then return end
-        if current.state=="closed" then S.reopen(current) else finish(current) end
-    end)
-    hint(done,function() return current and current.state=="closed" and "Reopen" or "Close chat" end,function()
+    local invite=tool(4,function(t) (C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit)(t.seller) end,function() return {"Makes it easier to meet up and trade."} end)
+    invite.set("invite","normal","Invite to group")
+    local done=tool(5,function(t) if t.state=="closed" then S.reopen(t) else finish(t) end end,function()
         return {current and current.state=="closed" and "Moves it back to your open chats." or "Moves it to Closed without sending anything. A new reply brings it back."}
     end)
-    local block=button(body,ui.W-80,-12,70,"",function()
-        if not current then return end
-        if S.db.blocked[current.key] then S.db.blocked[current.key]=nil;S.refresh() else S.block(current) end
-    end)
-    hint(block,"Do not contact",function() return {"Blocked sellers never get another offer from you."} end)
+    local block=tool(6,function(t)
+        if S.db.blocked[t.key] then S.db.blocked[t.key]=nil;S.refresh() else S.block(t) end
+    end,function() return {current and current.external and "Whispers from blocked players no longer appear here."
+        or "Blocked sellers never get another offer from you, for any item."} end)
 
     -- The deal at a glance
     local card=panel(body,RIGHT,-52,WIDE,50)
     local cardIcon=ui.icon(card,10,-10,30)
     local cardItem=para(card,50,-12,172,28,"")
+    local plain=para(card,50,-12,WIDE-70,28,"Not about one of your auctions so far. When they name an item you have listed, its price and your profit show up here.","muted")
     local prices={}
-    for i,c in ipairs({{"Their listing","What they ask on the auction house."},
+    local SELLER={{"Their listing","What they ask on the auction house."},
         {"7D avg","Average of the lowest ask in each hour of the last 7 days. Gray means fewer days are known so far."},
         {"Your offer","The last price you offered or agreed to."},{"Your limit","The most to pay and still meet your minimum profit and return."},
-        {"Profit","What you make at your offer, after the 5% cut."}}) do
+        {"Profit","What you make at your offer, after the 5% cut."}}
+    local BUYER={{"Your listing","Your price on the auction house."},{"After the cut","What the auction house would pay you, after its 5% cut."},
+        {"Their offer","The last price they named. Green means it is at least what the auction house would pay you."},
+        {"You paid","What you paid for the copy on the auction house."},
+        {"Profit","What you make at their offer. There is no cut when you trade directly, but cancel your auction first: its deposit is lost."}}
+    for i,c in ipairs(SELLER) do
         prices[i]=ui.stat(card,236+(i-1)*86,-9,84,c[1],c[2])
     end
 
@@ -306,12 +323,15 @@ function S.buildMessenger(p)
 
     local drawn
     local function drawList()
-        local first,rest,replied={},{},false
-        for _,t in ipairs(S.threads()) do
+        local first,rest,replied,closed,buyers={},{},false,0,0
+        local test=(filters[filter] or closedFilter)[3]
+        for _,t in ipairs(S.allChats()) do
             local answered=S.hasReply(t)
             replied=replied or answered
-            local found=query=="" or t.seller:lower():find(query,1,true) or S.itemName(t.id,t.name):lower():find(query,1,true)
-            if answered and found and filters[filter][3](t,query) then table.insert(waiting(t) and first or rest,t) end
+            if answered and t.state=="closed" then closed=closed+1 end
+            if t.external and t.unread then buyers=buyers+1 end
+            local found=query=="" or t.seller:lower():find(query,1,true) or t.id and S.itemName(t.id,t.name):lower():find(query,1,true)
+            if answered and found and test(t,query) then table.insert(waiting(t) and first or rest,t) end
         end
         -- Chats that need you stay above the ones waiting for the seller.
         for _,t in ipairs(rest) do first[#first+1]=t end
@@ -319,7 +339,9 @@ function S.buildMessenger(p)
         if not current and filter==1 and query=="" then current=shown[1] end
         local old=filter==1 and query=="" and #S.oldChats() or 0
         local fit=#rows
-        sweep:SetShown(old>0);sweep:SetText("Close "..old.." old chat"..(old==1 and "" or "s"))
+        sweep:SetShown(old>0)
+        archive:ClearAllPoints();archive:SetPoint("TOPLEFT",old>0 and LEFT+153 or LEFT,-498);archive:SetWidth(old>0 and 94 or 247)
+        sweep:SetText("Close "..old.." old chat"..(old==1 and "" or "s"))
         offset=math.max(0,math.min(offset,#shown-fit))
         bar.set(offset,fit,#shown)
         for i,r in ipairs(rows) do
@@ -328,21 +350,27 @@ function S.buildMessenger(p)
             r:SetShown(t~=nil)
             if t then S.rebindChart(r,t.id,t.name) end
             if t then
-                local st=S.states[t.state] or S.states.closed
+                local label,role=S.stateLabel(t)
                 local c=S.theme.accent
                 r.bg:SetColorTexture(c[1],c[2],c[3],t==current and .16 or 0);r.mark:SetShown(t==current)
-                r.icon.item(t.id)
+                r.icon.item(t.id,LETTER)
                 r.name:SetText(t.unread and color("head",S.shortName(t.seller)) or S.shortName(t.seller))
                 r.time:SetText(when(t.at or S.now()))
                 r.light.set(S.online(t));r.place:SetText(placeText(t,"Location unknown"))
-                r.item:SetText(color(st[2],st[1]).."  "..S.colorName(t.id,t.name))
+                r.item:SetText(color(role,label).."  "..itemText(t))
                 r.last:SetText(lastLine(t))
                 r.close:SetShown(t.state~="closed")
                 r.badge:SetShown(t.unread and true or false)
                 r.badge.n:SetText(tostring(tonumber(t.unread) or 1))
             end
         end
-        noneLeft:SetText(#shown==0 and (query~="" and "No matches." or filter==1 and (replied and "No open chats." or S.threads()[1] and "No replies yet." or "") or filters[filter][1]=="Pinned" and "No pinned chats. Open a chat and click Pin." or "Nothing here right now.") or "")
+        noneLeft:SetText(#shown==0 and (query~="" and "No matches." or filter==1 and (replied and "No open chats." or S.threads()[1] and "No replies yet." or "")
+            or filter==2 and "No pinned chats. Open a chat and click the pin."
+            or filter==CLOSED and "No closed chats."
+            or "Nobody has whispered you yet. Everyone who does without an offer from you appears here."
+                ..(S.listings()[1] and "" or " Open the auction house once, so the addon knows your auctions.")) or "")
+        fresh:SetShown(buyers>0);fresh.n:SetText(buyers>99 and "99" or tostring(buyers))
+        archive:SetText(closed>0 and "Closed ("..closed..")" or "Closed");archive.style(filter==CLOSED and "picked" or "normal")
         tabs.set(filter)
     end
 
@@ -358,29 +386,43 @@ function S.buildMessenger(p)
         body:SetShown(current~=nil)
         if current then none.set()
         elseif shown[1] then none.set("Select a chat on the left")
-        elseif S.threads()[1] then none.set("Sellers appear here when they reply","Replies also pop up on screen while you do something else.")
+        elseif S.allChats()[1] then none.set("Sellers appear here when they reply","Replies also pop up on screen while you do something else.")
         else none.set("No conversations yet","Whisper sellers from the Deals tab. Their replies appear here.","Find deals",function() S.show("Deals","Deals") end) end
         if not current then return end
         local t=current
         local who=S.shortName(t.seller)
         name:SetText(who);lit.set(S.online(t))
-        local st=S.states[t.state] or S.states.closed
-        state:SetText(color(st[2],st[1]))
+        local now,role=S.stateLabel(t)
+        state:SetText(color(role,now))
         where.t:SetText(placeText(t,"Click to find location"))
-        pin:SetText(t.pinned and "Unpin" or "Pin");pin.style(t.pinned and "picked" or "normal")
-        flipper:SetText(S.db.flippers[t.key] and "Remove flipper" or "Add flipper")
-        block:SetText(S.db.blocked[t.key] and "Unblock" or "Block")
-        done:SetText(t.state=="closed" and "Reopen" or "Close chat")
-        cardIcon.item(t.id);cardItem:SetText(S.colorName(t.id,t.name))
-        local gain=S.net(t.resale)-t.offer
+        local no,known,blocked=S.declined(t),S.db.flippers[t.key],S.db.blocked[t.key]
+        decline.set("decline",no and "bad" or "normal",no and "Not declined" or "Mark as declined")
+        pin.set("pin",t.pinned and "picked" or "normal",t.pinned and "Unpin" or "Pin")
+        flipper.set("flipper",known and "picked" or "normal",known and "Remove from known flippers" or "Add to known flippers")
+        block.set("block",blocked and "bad" or "normal",blocked and "Unblock" or "Block")
+        if t.state=="closed" then done.set("reopen","normal","Reopen") else done.set("close","normal","Close chat") end
+        cardIcon.item(t.id,LETTER);cardItem:SetText(itemText(t))
+        plain:SetShown(not t.id)
+        for _,f in ipairs(prices) do f:SetShown(t.id~=nil) end
+        decline:SetShown(not t.external)
+        for i,c in ipairs(t.external and BUYER or SELLER) do prices[i].title:SetText(c[1]);prices[i].tip=c[2] end
+        local gain=not t.external and S.net(t.resale)-t.offer
         -- Gray means fewer than seven days are known, as on the Deals page.
         local item=S.items and S.items[t.id]
         local avg=item and item.avg7
         prices[1].value:SetText(S.money(t.ask))
-        prices[2].value:SetText(avg and (item.hours or 0)>=167 and S.money(avg) or color("muted",S.money(avg)))
-        prices[3].value:SetText(color("head",S.money(t.offer)))
-        prices[4].value:SetText(S.money(t.max))
-        prices[5].value:SetText(ui.profit(gain))
+        if t.external then
+            local net,cost=t.ask and S.net(t.ask),S.cost(t.id,true)
+            prices[2].value:SetText(S.money(net))
+            prices[3].value:SetText(t.counter and color(net and t.counter>=net and "good" or "head",S.money(t.counter)) or "--")
+            prices[4].value:SetText(S.money(cost))
+            prices[5].value:SetText(ui.profit(t.counter and cost and t.counter-cost))
+        else
+            prices[2].value:SetText(avg and (item.hours or 0)>=167 and S.money(avg) or color("muted",S.money(avg)))
+            prices[3].value:SetText(color("head",S.money(t.offer)))
+            prices[4].value:SetText(S.money(t.max))
+            prices[5].value:SetText(ui.profit(gain))
+        end
 
         if drawn~=t then reply:SetText(drafts[t] or "");drawn=t end
         placeholder:SetText("Message "..who);placeholder:SetShown(reply:GetText()=="")
@@ -427,7 +469,7 @@ local function buildFollowUps()
 end
 function S.drawToast(reading)
     local newest
-    for _,t in ipairs(S.threads()) do if t.unread and (not newest or t.at>newest.at) then newest=t end end
+    for _,t in ipairs(S.allChats()) do if t.unread and (not newest or t.at>newest.at) then newest=t end end
     local id=newest and newest.key..tostring(newest.unread)..newest.at
     if reading or not newest or dismissed==id then if toast then toast:Hide() end return end
     if not toast then
@@ -454,7 +496,7 @@ function S.drawToast(reading)
         if b.step then b:SetText(b.step[1]) end
     end
     toast.name:SetText(S.shortName(newest.seller)..(n>1 and color("muted","  and "..(n-1).." more") or ""))
-    toast.last:SetText(toast.problem and color("bad",toast.problem) or lastLine(newest));toast.icon.item(newest.id);toast.item:SetText(S.itemName(newest.id,newest.name))
+    toast.last:SetText(toast.problem and color("bad",toast.problem) or lastLine(newest));toast.icon.item(newest.id,LETTER);toast.item:SetText(newest.id and S.itemName(newest.id,newest.name) or "Whisper")
     toast:Show()
 end
 
@@ -516,8 +558,8 @@ function S.drawTradeChat()
     placeTradeChat()
     -- You are reading it here.
     t.unread=nil
-    local st=S.states[t.state] or S.states.closed
-    box.name:SetText(S.shortName(t.seller));box.state:SetText(color(st[2],st[1]))
+    local now,role=S.stateLabel(t)
+    box.name:SetText(S.shortName(t.seller));box.state:SetText(color(role,now))
     box.icon.item(t.id);box.item:SetText(S.colorName(t.id,t.name))
     local label,price=deal(t)
     box.price.title:SetText(label);box.price.value:SetText(color("head",S.money(price)))

@@ -74,6 +74,41 @@ local function light(parent,x,y)
     return t
 end
 
+-- Small symbols, drawn with lines through points on a grid of 24 by 24, so they are sharp at every
+-- window size and take the colors of the theme.
+local function arc(cx,cy,r,from,to,n)
+    local p={}
+    for i=0,n do local a=math.rad(from+(to-from)*i/n);p[#p+1]=cx+r*math.cos(a);p[#p+1]=cy+r*math.sin(a) end
+    return p
+end
+-- WoW leaves out lines much shorter than 2 pixels, so small curves need few points.
+local SYMBOLS={
+    -- a speech bubble, a person, a thumb down, a pin, two arrows that go around, a person with a plus, a cross, an arrow back, a crossed circle
+    chat={{3,3,21,3,21,16,8.5,16,3,21.5,3,3}},
+    person={arc(12,7,5,0,360,8),{3,22,4.5,17.5,8.5,15.5,15.5,15.5,19.5,17.5,21,22}},
+    decline={{10,15,10,19,11,21,13,22,17,13,17,2,5.7,2,4,3.5,2.5,12.5,3,14.3,4.5,15,10,15},{17,2,20,2,22,4,22,11,20,13,17,13}},
+    pin={{5,17,19,17,19,15,15,11.5,15,5,16.5,5,16.5,2,7.5,2,7.5,5,9,5,9,11.5,5,15,5,17},{12,17,12,23}},
+    flipper={{17,1,21,5,17,9},{3,11,3,8,4.5,5.8,7,5,21,5},{7,23,3,19,7,15},{21,13,21,16,19.5,18.2,17,19,3,19}},
+    invite={arc(9,7,4,0,360,12),{1,21,1,18.5,2.5,16,5,15,13,15,15.5,16,17,18.5,17,21},{20.5,5.5,20.5,14.5},{16,10,25,10}},
+    close={{5,5,19,19},{19,5,5,19}},
+    reopen={{1,4,1,10,7,10},arc(12,12,9,-160,150,14)},
+    block={arc(12,12,10,0,360,16),{5,5,19,19}},
+}
+-- Returns the lines of a symbol. x and y are its top left corner in the frame.
+local function strokes(f,symbol,x,y,size,thick)
+    local lines,k={},size/24
+    for _,p in ipairs(SYMBOLS[symbol]) do
+        for i=1,#p-3,2 do
+            local l=f:CreateLine(nil,"ARTWORK")
+            l:SetThickness(thick)
+            l:SetStartPoint("TOPLEFT",f,x+p[i]*k,y-p[i+1]*k);l:SetEndPoint("TOPLEFT",f,x+p[i+2]*k,y-p[i+3]*k)
+            lines[#lines+1]=l
+        end
+    end
+    return lines
+end
+local function ink(lines,role) local c=S.theme[role];for _,l in ipairs(lines) do l:SetColorTexture(c[1],c[2],c[3],1) end end
+
 -- Fill, border and text. One primary button per area: the step that most likely comes next.
 local KINDS={
     primary={"accent","accent","onAccent"},normal={"raised","line","text"},ghost={nil,nil,"muted"},
@@ -91,6 +126,7 @@ local function button(parent,x,y,w,str,fn,kind,h)
         local k,on=KINDS[b.kindOf],b:IsEnabled()
         local fill,edge=S.theme[on and k[1] or "raised"],S.theme[on and k[2] or "line"]
         local see=k[1] and (on and 1 or .45) or 0
+        if b.symbol then ink(b.symbol,k[3]) end
         b:SetBackdropColor(fill[1],fill[2],fill[3],see)
         b:SetBackdropBorderColor(edge[1],edge[2],edge[3],see)
         b:SetNormalFontObject((select(2,S.font(k[3]))))
@@ -102,15 +138,66 @@ local function button(parent,x,y,w,str,fn,kind,h)
     S.paint(draw)
     b:SetText(str);b:SetScript("OnClick",fn)
     -- For buttons that form a menu, where centered names are hard to scan.
+    -- A symbol left of the label.
+    function b.mark(symbol)
+        b.symbol=strokes(b,symbol,8,-((h or 24)-12)/2,12,1.2)
+        local t=b:GetFontString();t:ClearAllPoints();t:SetPoint("CENTER",8,0)
+        draw()
+    end
     function b.left() local t=b:GetFontString();t:ClearAllPoints();t:SetPoint("LEFT",14,0);t:SetJustifyH("LEFT") end
     return b
 end
+-- Round buttons with a symbol. The ring shows whether something is on.
+local LOOKS={normal={"line","raised","text"},picked={"accent","soft","head"},bad={"bad","raised","bad"}}
+-- set(symbol,look,title) changes what it shows. fn runs at a click and tip() returns the lines below the title.
+local function round(parent,x,y,size,fn,tip)
+    local b=CreateFrame("Button",nil,parent)
+    b:SetPoint("TOPLEFT",x,y);b:SetSize(size,size)
+    local function disc(layer,inset)
+        local t=b:CreateTexture(nil,layer)
+        t:SetPoint("TOPLEFT",inset,-inset);t:SetSize(size-2*inset,size-2*inset)
+        local mask=b:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(t);t:AddMaskTexture(mask)
+        return t
+    end
+    local ring,fill=disc("BACKGROUND",0),disc("BORDER",1)
+    S.skin(disc("HIGHLIGHT",0),"text",.14)
+    local drawn,look={},"normal"
+    local function draw()
+        local k=LOOKS[look]
+        local function paint(t,role) local c=S.theme[role];t:SetColorTexture(c[1],c[2],c[3],1) end
+        paint(ring,k[1]);paint(fill,k[2])
+        for symbol,lines in pairs(drawn) do
+            ink(lines,k[3])
+            for _,l in ipairs(lines) do l:SetShown(symbol==b.symbol) end
+        end
+    end
+    b.title=""
+    hint(b,function() return b.title end,tip)
+    local enter,leave,over=b:GetScript("OnEnter"),b:GetScript("OnLeave"),false
+    b:SetScript("OnEnter",function(self) over=true;enter(self) end)
+    b:SetScript("OnLeave",function(self) over=false;leave(self) end)
+    b:SetScript("OnHide",function() over=false end)
+    b:SetScript("OnClick",fn)
+    function b.set(symbol,now,title)
+        if b.symbol~=symbol or look~=now then
+            if not drawn[symbol] then drawn[symbol]=strokes(b,symbol,size*.23,-size*.23,size*.54,1.5) end
+            b.symbol,look=symbol,now
+            draw()
+        end
+        -- A click can change what the button does while the mouse is still on it.
+        if b.title~=title then b.title=title;if over then enter(b) end end
+    end
+    S.paint(draw)
+    return b
+end
 -- A row of buttons of which one is picked. items are {label,width}.
-local function segments(parent,x,y,items,pick,h)
+local function segments(parent,x,y,items,pick,h,gap)
     local g={}
     for i,item in ipairs(items) do
         g[i]=button(parent,x,y,item[2],item[1],function() pick(i) end,"normal",h)
-        x=x+item[2]+4
+        x=x+item[2]+(gap or 4)
     end
     function g.set(at) for i,b in ipairs(g) do b.style(i==at and "picked" or "normal") end end
     return g
@@ -218,9 +305,10 @@ end
 local function icon(parent,x,y,size)
     local t=parent:CreateTexture(nil,"ARTWORK")
     t:SetPoint("TOPLEFT",x,y);t:SetSize(size,size);t:SetTexCoord(.08,.92,.08,.92)
-    t.item=function(id)
+    -- other is shown without an item.
+    t.item=function(id,other)
         local get=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-        t:SetTexture(id and get and select(5,get(id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+        t:SetTexture(id and get and select(5,get(id)) or other or "Interface\\Icons\\INV_Misc_QuestionMark")
     end
     return t
 end
@@ -228,8 +316,10 @@ end
 local function stat(parent,x,y,w,title,tip,size)
     local f=CreateFrame("Frame",nil,parent)
     f:SetPoint("TOPLEFT",x,y);f:SetSize(w,34);f:EnableMouse(tip~=nil)
-    if tip then hint(f,title,function() return {tip} end) end
     f.title=text(f,0,0,w,title,"muted")
+    -- The title and f.tip can change later.
+    f.tip=tip
+    if tip then hint(f,function() return f.title:GetText() end,function() return {f.tip} end) end
     f.value=text(f,0,-15,w,"","text",size or "M")
     return f
 end
@@ -466,6 +556,6 @@ local function empty(parent,x,y,w)
 end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
-S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,segments=segments,edit=edit,search=search,coins=coins,guarded=guarded,
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,round=round,segments=segments,edit=edit,search=search,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

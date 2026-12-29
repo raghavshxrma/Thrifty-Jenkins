@@ -150,13 +150,15 @@ local function build(parent)
     f.none=label(f,PAD,176,W-2*PAD,"text","M","CENTER");f.noneNote=label(f,PAD,196,W-2*PAD,"muted",nil,"CENTER")
     f.left=label(f,PAD,324,250,"muted");f.right=label(f,W-PAD-250,324,250,"muted",nil,"RIGHT")
     -- Marks that depend on the item. Made when needed, then used again.
-    f.pools={line={used=0},box={used=0},dot={used=0},text={used=0}}
+    f.pools={line={used=0},box={used=0},fade={used=0},dot={used=0},text={used=0}}
     f:Hide()
     return f
 end
 local MAKE={
     line=function(f) return f:CreateLine(nil,"ARTWORK") end,
     box=function(f) return f:CreateTexture(nil,"BORDER") end,
+    -- Apart from the boxes, because a texture keeps its gradient: used again as a bar, it would be almost invisible.
+    fade=function(f) return f:CreateTexture(nil,"BORDER") end,
     dot=function(f) return round(f,"OVERLAY",0) end,
     text=function(f) return label(f,0,0,60,"muted") end,
 }
@@ -173,8 +175,8 @@ local function line(f,x,y,x2,y2,role,width)
     l:SetStartPoint("TOPLEFT",f,x,-y);l:SetEndPoint("TOPLEFT",f,x2,-y2)
     l:SetColorTexture(c[1],c[2],c[3],1);l:SetThickness(width)
 end
-local function box(f,x,y,w,h,role,alpha)
-    local t,c=take(f,"box"),S.theme[role]
+local function box(f,x,y,w,h,role,alpha,kind)
+    local t,c=take(f,kind or "box"),S.theme[role]
     t:ClearAllPoints();t:SetPoint("TOPLEFT",x,-y);t:SetSize(w,h)
     t:SetColorTexture(c[1],c[2],c[3],alpha)
     return t
@@ -187,7 +189,7 @@ end
 local function fade(f,x,y,w,bottom,tall,role)
     if bottom-y<1 or w<=0 then return end
     local top=.03+.25*(bottom-y)/tall
-    local t,c=box(f,x,y,w,bottom-y,role,top/2),S.theme[role]
+    local t,c=box(f,x,y,w,bottom-y,role,top/2,"fade"),S.theme[role]
     if CreateColor and t.SetGradient then
         t:SetColorTexture(1,1,1,1)
         t:SetGradient("VERTICAL",CreateColor(c[1],c[2],c[3],.03),CreateColor(c[1],c[2],c[3],top))

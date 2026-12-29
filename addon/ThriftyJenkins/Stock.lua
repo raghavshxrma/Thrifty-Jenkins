@@ -16,13 +16,21 @@ function S.recordBuy(id,name,cost,qty,from)
     S.print("Bought "..S.itemName(id,name)..(qty>1 and " x"..qty or "").." for "..S.money(cost)..". It is ready on the Sell tab.")
     S.refresh()
 end
--- The most you recently paid for one copy, so the floor price protects every copy.
-function S.cost(id)
-    local best
+-- Purchases of the last 60 days with copies left, newest first. Sales use up the oldest purchase first, so what is still in the
+-- bags is the newest: older copies are sold, or on the auction house.
+local function unsold(id)
+    local list={}
     for _,l in ipairs(S.lots()) do
-        if l.id==id and S.now()-l.at<60*86400 then best=math.max(best or 0,l.cost) end
+        local left=l.id==id and S.now()-l.at<60*86400 and S.lotLeft(l) or 0
+        if left>0 then list[#list+1]={lot=l,left=left} end
     end
-    return best
+    return list
+end
+-- What you paid for the newest copy you still have, or for the oldest, which is the one on the auction house. nil without a purchase.
+function S.cost(id,oldest)
+    local list=unsold(id)
+    local p=list[oldest and #list or 1]
+    return p and p.lot.cost
 end
 
 -- COD mail ------------------------------------------------------------------
@@ -165,7 +173,8 @@ end)
 -- Selling -------------------------------------------------------------------
 S.sale={rows={},all=false}
 local prices={} -- item key text -> live result
-local typed={}  -- item key text -> your price
+local typed={}  -- copy -> your price
+local bought={} -- copy -> its purchase
 local function silver(price)
     if A.SupportsCopperValues and A.SupportsCopperValues() then return math.max(1,math.floor(price)) end
     return math.max(100,math.floor(price/100)*100)
@@ -188,27 +197,46 @@ function S.salePrice(id,cost,live)
     return price,note
 end
 
+-- Gives each copy of an item its own purchase. A copy keeps the one it had, so listing one does not change what the others cost.
+local function share(copies)
+    local pool,rest,need=unsold(copies[1].id),{},0
+    for _,g in ipairs(copies) do
+        for _,p in ipairs(pool) do
+            if g.qty==1 and p.lot==bought[g.copy] and p.left>0 then g.cost,p.left=p.lot.cost,p.left-1;break end
+        end
+        if not g.cost then rest[#rest+1]=g;need=need+g.qty end
+    end
+    local units={}
+    for _,p in ipairs(pool) do
+        while p.left>0 and #units<need do table.insert(units,1,p.lot);p.left=p.left-1 end
+    end
+    for _,g in ipairs(rest) do
+        local total,n,lot=0,0,nil
+        while n<g.qty and units[1] do lot=table.remove(units,1);total,n=total+lot.cost,n+1 end
+        g.cost=n>0 and math.floor(total/n+.5) or nil
+        bought[g.copy]=lot
+    end
+end
+-- One row for each copy, so that each can have its own price.
 function S.scanBags()
-    local groups,order={},{}
+    local found,copies={},{}
     if S.atAH then
         for bag=0,(NUM_BAG_SLOTS or 4) do
             for slot=1,C_Container.GetContainerNumSlots(bag) do
                 local info=C_Container.GetContainerItemInfo(bag,slot)
                 if info and info.itemID and not info.isBound and not info.isLocked then
-                    local cost=S.cost(info.itemID)
-                    if cost or S.sale.all then
+                    if S.sale.all or S.cost(info.itemID) then
                         local where=ItemLocation:CreateFromBagAndSlot(bag,slot)
                         if A.IsSellItemValid(where,false) and A.GetItemCommodityStatus(where)==Enum.ItemCommodityStatus.Item then
                             local key=A.GetItemKeyFromItem(where)
                             local text=S.itemKeyText(key)
                             if text then
-                                local g=groups[text]
-                                if not g then
-                                    g={text=text,key=key,id=info.itemID,name=info.itemName,cost=cost,qty=0,bag=bag,slot=slot}
-                                    groups[text]=g
-                                    order[#order+1]=g
-                                end
-                                g.qty=g.qty+(info.stackCount or 1)
+                                -- The id of the copy itself stays the same when it moves to another slot.
+                                local copy=C_Item and C_Item.GetItemGUID and C_Item.GetItemGUID(where) or info.itemID..":"..bag..":"..slot
+                                local g={copy=copy,text=text,key=key,id=info.itemID,name=info.itemName,qty=info.stackCount or 1,bag=bag,slot=slot,at=#found+1}
+                                found[g.at]=g
+                                copies[g.id]=copies[g.id] or {}
+                                table.insert(copies[g.id],g)
                             end
                         end
                     end
@@ -216,12 +244,15 @@ function S.scanBags()
             end
         end
     end
+    for _,list in pairs(copies) do share(list) end
+    local order={}
+    for _,g in ipairs(found) do if g.cost or S.sale.all then order[#order+1]=g end end
     for _,g in ipairs(order) do
         local live=prices[g.text]
         g.live=live
         g.price,g.note,g.below=S.salePrice(g.id,g.cost,live)
-        if typed[g.text] then
-            g.price,g.note=typed[g.text],"Your price"
+        if typed[g.copy] then
+            g.price,g.note=typed[g.copy],"Your price"
             g.below=g.cost and g.price<S.floorPrice(g.cost)
         end
     end
@@ -229,17 +260,18 @@ function S.scanBags()
     table.sort(order,function(a,b)
         if (a.cost~=nil)~=(b.cost~=nil) then return a.cost~=nil end
         if (a.price or 0)~=(b.price or 0) then return (a.price or 0)>(b.price or 0) end
-        return a.text<b.text
+        if a.text~=b.text then return a.text<b.text end
+        return a.at<b.at
     end)
     S.sale.rows=order
     return order
 end
 -- Looks up live prices for the list, one item at a time, while the Sell tab is open.
--- first is the key text of the item that goes before the others.
+-- first is the copy whose item goes before the others.
 function S.pricePass(first)
     if not S.atAH or S.searching() or S.sending or S.bulk or S.sale.posting then return end
     local order={}
-    for _,g in ipairs(S.sale.rows) do if g.text==first then table.insert(order,1,g) else order[#order+1]=g end end
+    for _,g in ipairs(S.sale.rows) do if g.copy==first then table.insert(order,1,g) else order[#order+1]=g end end
     for _,g in ipairs(order) do
         local p=prices[g.text]
         if not p or S.now()-p.at>120 then
@@ -253,12 +285,12 @@ function S.pricePass(first)
     end
 end
 function S.setSalePrice(g,price)
-    typed[g.text]=price and silver(price) or nil
+    typed[g.copy]=price and silver(price) or nil
     S.refresh()
 end
-function S.ready(g) return g.price and g.price>0 and (typed[g.text] or (g.live and not g.live.failed and not g.below)) and true or false end
+function S.ready(g) return g.price and g.price>0 and (typed[g.copy] or (g.live and not g.live.failed and not g.below)) and true or false end
 function S.nextSale()
-    for _,g in ipairs(S.sale.rows) do if S.ready(g) and (g.cost or typed[g.text]) then return g end end
+    for _,g in ipairs(S.sale.rows) do if S.ready(g) and (g.cost or typed[g.copy]) then return g end end
 end
 
 -- Must run from a click. WoW requires one for every listing.
@@ -269,13 +301,13 @@ function S.post(g)
     local info=C_Container.GetContainerItemInfo(g.bag,g.slot)
     if not S.atAH or not info or info.itemID~=g.id or info.isLocked then s.status="Your bags changed. Try again.";return S.refresh() end
     local p=s.posting
-    if p and (p.text~=g.text or p.price~=g.price) then s.posting,p=nil,nil end
+    if p and (p.copy~=g.copy or p.price~=g.price) then s.posting,p=nil,nil end
     local qty=p and p.qty or math.max(1,math.min(g.qty,A.GetAvailablePostCount(where) or 1))
     local deposit=p and p.deposit or not p and S.deposit(g,qty) or nil
     local fn=p and A.ConfirmPostItem or A.PostItem
     local ok,confirm=pcall(fn,where,S.set.duration,qty,nil,g.price)
     if not ok then s.posting,s.status=nil,"WoW refused the listing. Check the price and try again.";return S.refresh() end
-    s.posting={text=g.text,id=g.id,name=g.name,cost=g.cost,deposit=deposit,price=g.price,qty=qty,at=GetTime(),confirm=not p and confirm or nil}
+    s.posting={copy=g.copy,text=g.text,id=g.id,name=g.name,cost=g.cost,deposit=deposit,price=g.price,qty=qty,at=GetTime(),confirm=not p and confirm or nil}
     s.status=s.posting.confirm and "WoW wants you to confirm this price. Click again to list it." or "Listing "..g.name.."..."
     S.refresh()
 end
@@ -287,8 +319,9 @@ S.on("AUCTION_HOUSE_AUCTION_CREATED",function()
     local p=S.sale.posting
     if not p then return end
     S.recordListing(p)
+    S.addListing(p)
     S.sale.status="Listed "..p.name..(p.qty>1 and " x"..p.qty or "").." for "..S.money(p.price)..(p.qty>1 and " each." or ".")
-    typed[p.text]=nil
+    typed[p.copy]=nil
     prices[p.text]=nil
     S.sale.posting=nil
     S.refresh()

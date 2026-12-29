@@ -20,7 +20,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | --- | --- |
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
-| Sell | Bought items are priced against live listings, which are shown below the item. Type your own price in gold, silver and copper if you like. Click **List** once per item. |
+| Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. |
 | History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. **Sales by item** adds them up: copies sold, average profit on each and total profit. |
 | Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
@@ -68,7 +68,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - Lists have a scrollbar you can drag. The mouse wheel works too.
 - **Reset hidden items** and **Clear do-not-contact list** in Settings, General, ask for a second click.
 - **Known flippers** in Settings, General, is for sellers who resell too. Type a name, or several with commas, and press Enter. Their listings are
-  left out of the sellers of every item, in Deals and Favorites, and they are never whispered. **Add flipper** above a chat adds that
+  left out of the sellers of every item, in Deals and Favorites, and they are never whispered. The two arrows above a chat add that
   player without typing. **Remove** brings them back. The item itself stays
   in the list, and their price still counts for **Lowest ask**, because you would compete with it. The list is shared by all your characters.
 - **Window size** in Appearance makes the window, reply alerts and graphs smaller or larger, from 50% to 200%. It stops at the largest size
@@ -93,6 +93,10 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.
   Hover over one to read the message before sending it.
 - Chats lists only sellers who have replied. Offers without a reply stay out of the list, also when you search.
+- **External** in Chats is for everyone who whispers you without an offer from you, about one of your auctions or anything else. When a whisper
+  links or names an item you have listed, or offers a price close to one of your listings, the chat is marked **Buyer** and shows your price,
+  what the auction house would pay you after its cut, their offer, what you paid and your profit. Your auctions are read when you open the
+  auction house. These chats are also under **All**. Block someone to keep them out.
 - The dot beside a seller's name, in the list and in the chat, is green while they are online and gray when they are not or it is not known. It is
   checked every 15 seconds for the chats on screen. For that the addon sends them a tiny addon message, which players do not see, and WoW
   answers if they are offline. That answer is kept out of your chat window.
@@ -100,8 +104,12 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   Chats page looks up the next chat on screen whose zone is older than 15 seconds, the open one first. Click the zone to look again at once.
 - When a seller says yes or names a price, a bar above the messages has a button to accept or counter. Warnings about COD mail show there too.
 - Close a chat with the x on its row, or **Close old chats** for everything without activity for 24 hours. Nothing is sent.
-  Unread replies, agreed deals and pinned chats stay open. Closed chats move to the **Closed** tab, where you can reopen them, and a new reply brings one back.
-- **Pin** above a chat keeps it in the **Pinned** tab, also after it is closed, until you click **Unpin**.
+  Unread replies, agreed deals and pinned chats stay open. **Closed** below the list shows your closed chats, where you can reopen them, and a new reply brings one back.
+- The round buttons above a chat are, from left to right: declined, pin, known flipper, invite to group, close or reopen, and block. Hover over
+  one to see what it does. A button that is on has a colored ring.
+- The thumb down marks a seller as **Declined** when their answer means no without saying so. It counts like a written no: they are skipped for that
+  item, other items are not affected, and nothing is sent. Click it again to take it back. It is also on when the addon read a no by itself.
+- The pin keeps a chat in the **Pinned** tab until you click it again or close the chat. Pinning a closed chat opens it again.
 - When you trade with a seller you whispered, their chat opens beside the trade window, with the agreed price and your profit. It says whether the
   item and the gold in the trade match that price, and you can reply from there.
 - COD mail and trades are compared with what you agreed. A mismatch prints a warning.

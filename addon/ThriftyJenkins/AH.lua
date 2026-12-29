@@ -219,6 +219,41 @@ end
 S.on("ITEM_SEARCH_RESULTS_UPDATED",onItem)
 S.on("ITEM_SEARCH_RESULTS_ADDED",onItem)
 
+-- Your own auctions, so that a whisper about one of them is recognized -------------
+-- Kept for each character: id, name, price for one, qty and till, when the auction ends.
+function S.listings()
+    local list,now={},S.now()
+    for _,l in ipairs(S.db.mine[S.me] or {}) do if l.till>now then list[#list+1]=l end end
+    return list
+end
+local wantOwned=false
+function S.addListing(p)
+    local list=S.listings()
+    table.insert(list,1,{id=p.id,name=p.name,price=p.price,qty=p.qty,till=S.now()+86400})
+    S.db.mine[S.me]=list
+    wantOwned=true
+end
+S.onTick(function()
+    if not wantOwned or not S.atAH or S.searching() or not A.IsThrottledMessageSystemReady() then return end
+    wantOwned=false
+    if A.QueryOwnedAuctions then pcall(A.QueryOwnedAuctions,{}) end
+end)
+S.on("OWNED_AUCTIONS_UPDATED",function()
+    if not A.GetOwnedAuctions then return end
+    local list,sold={},Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1
+    for _,a in ipairs(A.GetOwnedAuctions() or {}) do
+        local id=a.itemKey and S.plain(a.itemKey.itemID)
+        local link,qty=S.plain(a.itemLink),S.plain(a.quantity) or 1
+        if id and S.plain(a.status)~=sold then
+            local price=S.plain(a.buyoutAmount) or S.plain(a.bidAmount)
+            list[#list+1]={id=id,name=link and link:match("|h%[(.-)%]|h") or S.itemName(id),price=price and price>0 and price or nil,qty=qty,
+                till=S.now()+(S.plain(a.timeLeftSeconds) or 86400)}
+        end
+    end
+    S.db.mine[S.me]=list
+    S.refresh()
+end)
+
 -- The game and bag addons open the bags together with the auction house, some of them a frame later. So for a moment
 -- every bag that shows up is closed. CloseAllBags does not reach these windows of BetterBags and EllesmereUI.
 local BAG_WINDOWS={"BetterBagsBagBackpack","BetterBagsNextBackpack","EUI_MainBagFrame","EUI_ReagentBagFrame"}
@@ -239,7 +274,7 @@ closer:SetScript("OnUpdate",function(self,dt)
     closeBags()
 end)
 S.on("AUCTION_HOUSE_SHOW",function()
-    S.atAH=true
+    S.atAH,wantOwned=true,true
     if S.set.closeBags then closer.left=.5;closer:Show();closeBags() end
     if S.set.autoOpen then S.open() end
     S.refresh()
