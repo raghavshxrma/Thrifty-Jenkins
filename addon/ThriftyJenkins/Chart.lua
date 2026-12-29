@@ -414,8 +414,8 @@ local function render(f,id,name)
         for _,s in ipairs(dots) do all[#all+1]=s[2] end
         table.sort(all)
         local newest=prices[#prices]
-        local low,high,step=all[1],math.max(math.min(all[#all],all[math.ceil(#all*.97)]*1.05),newest and newest[2] or 0)
-        low,high,step=scale(low,high)
+        local least,most=all[1],math.max(math.min(all[#all],all[math.ceil(#all*.97)]*1.05),newest and newest[2] or 0)
+        local low,high,step=scale(least,most)
         local top,bottom=PRICE[1],PRICE[2]
         local function y(v) return bottom-(bottom-top)*(math.min(v,high)-low)/(high-low) end
         for i=0,math.floor((high-low)/step+.5) do
