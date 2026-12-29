@@ -151,7 +151,8 @@ function GetCurrentRegion() return 1 end
 function UnitFactionGroup() return "Alliance" end
 function UnitGUID() return "Player-1" end
 local partner="Annie"
-function UnitName() return partner end
+local surname
+function UnitName() return partner,surname end
 local names={[100]="Libram of Focus",[101]="Swift Boots of the Bear",[102]="Quiet Axe"}
 local function itemLink(id) return "|cff0070dd|Hitem:"..id.."::::::::60|h["..names[id].."]|h|r" end
 C_Item={GetItemInfo=function(id) if names[id] then return names[id],itemLink(id),3 end end,RequestLoadItemDataByID=function() end}
@@ -167,6 +168,7 @@ Enum={AuctionHouseSortOrder={Price=0,Buyout=4},ItemCommodityStatus={Unknown=0,It
 local offline={}
 local drawPage -- set once the first chats exist
 local queue={}
+local chatFilter;ChatFrameUtil={AddMessageEventFilter=function(event,fn) assert(event=="CHAT_MSG_SYSTEM");chatFilter=fn end}
 C_ChatInfo={InChatMessagingLockdown=function() return false end,SendChatMessage=function(text,kind,_,to)
     assert(kind=="WHISPER" and #text<=255)
     if offline[to] then queue[#queue+1]=function() fire("CHAT_MSG_SYSTEM","No player named '"..to.."' is currently playing.") end return end
@@ -426,8 +428,8 @@ check("sent marked",S.thread("Annie").state=="sent",S.thread("Annie").state)
 do
     local a=S.askedBefore(100,"Annie")
     check("whispers are remembered per item",a and a.offer==o.amount and S.now()-a.at<60 and S.askedBefore(101,"Annie")==nil)
-    check("an offline seller was not whispered",S.askedBefore(100,"Gone")==nil)
-    check("the list shows it",visible("Whispered before")~=nil and visible("1m ago, "..S.money(o.amount))~=nil)
+    local g=S.askedBefore(100,"Gone");check("an offline seller is remembered as offline",g and g.offline==true and g.offer==o.amount and not a.offline)
+    check("the list shows it",visible("Wspr before")~=nil and visible("Declined")~=nil and visible("1m ago, "..S.money(o.amount))~=nil)
     -- The first start with this version reads the saved chats, and old entries are dropped.
     local real,chats=S.db.asked,S.db.chats
     local t0=S.now()-7200
@@ -437,12 +439,55 @@ do
     local x,y=S.askedBefore(100,"Old"),S.askedBefore(101,"Old")
     check("earlier whispers are read from the chats",x and x.at==t0-60 and x.offer==nil and y and y.at==t0+60 and y.offer==5 and S.askedBefore(102,"Old")==nil)
     check("whispers over 90 days ago are dropped",S.askedBefore(100,"Ancient")==nil)
+    -- Replies from before declines were remembered are read once.
+    local function talk(key,state,...) local t={key=key.."-testrealm",id=100,offer=850000,seller=key,state=state,msgs={}}
+        for i,text in ipairs({...}) do t.msgs[i]={me=i%2==1 or nil,at=t0+i,text=text} end return t end
+    local ask="85g for "..itemLink(100).."?"
+    S.db.asked,S.db.answersRead,S.db.chats=nil,nil,{other={talk("no","replied",ask,"no sorry"),talk("polite","closed",ask,"nah","all good","ok np"),talk("won","replied",ask,"no","90g?","ok deal"),
+        talk("sold","replied",ask,"already sold"),talk("deal","bought",ask,"no"),talk("haggle","replied",ask,"no","why?","120g")}}
+    fire("PLAYER_LOGIN")
+    local function no(name) return S.askedBefore(100,name).no end
+    check("old refusals are read from the chats",no("no")==850000 and no("polite")==850000 and no("won")==nil and no("sold")==nil and no("deal")==nil and no("haggle")==nil)
+    S.db.asked[100]["no-testrealm"].no=nil;fire("PLAYER_LOGIN");check("but only once",no("no")==nil)
     S.db.asked,S.db.chats=real,chats
 end
 local before=#chat
 S.findSellers(S.items[100],o.amount);step(.2);deliver();deliver()
 for _=1,40 do step(.2);deliver() end
 check("cooldown blocks repeats",S.offer.count==2,S.offer.count) -- Gone and the skipped seller
+check("online or offline is shown",visible("offline|r")~=nil and visible("online|r")~=nil)
+check("nobody declined yet",visible("No|r")~=nil and visible("Yes|r")==nil and visible(S.ink("good","No"))~=nil)
+-- A no is remembered for the item, whatever the cooldown.
+do
+    local t=S.thread("Annie")
+    local state,intent,cooldown,contacts=t.state,t.intent,S.set.cooldown,S.db.contacts
+    local row={seller="Annie",price=9e9}
+    local function says(text,was) t.state=was;S.db.contacts={};fire("CHAT_MSG_WHISPER",text,"Annie-TestRealm");t.state="closed";return S.sellerBlock(row,1,100) end
+    S.set.cooldown=0
+    check("no block before a reply",S.sellerBlock(row,1,100)==nil or t.state=="replied")
+    local said="Said no to "..S.money(S.askedBefore(100,"Annie").offer)
+    check("a no skips the seller",says("no thanks","sent")==said,says("no thanks","sent"))
+    check("only for that item",S.sellerBlock(row,1,101)==nil)
+    check("a polite ok does not undo it",says("ok","replied")==said and says("no problem","closed")==said)
+    S.setOffer(first);step(.2)
+    local skipped;for _,r in ipairs(S.offer.rows) do if S.shortName(r.seller)=="Annie" then skipped=r.skip and not r.pick end end
+    check("the list skips them",skipped and visible(said)~=nil and visible("Yes|r")~=nil)
+    local ok=S.offerAgain(t);deliver();check("another whisper keeps the no",ok and S.askedBefore(100,"Annie").no~=nil)
+    check("a yes to a new offer lifts it",says("ok deal","sent")==nil)
+    check("so does a price",says("no","sent")==said and says("120g","replied")==nil)
+    check("a no with a higher price is a no",says("no, 120g","sent")==said and says("can't do less than 1k","sent")==said and says("120g","replied")==nil)
+    check("sold is not a no",says("already sold","sent")==nil)
+    for _,text in ipairs({"no","No.","NO!!","nooo","no ty","no thx","nty","nah","nahh","naw","nope","not interested","not for that price","I'll pass","hard pass","too low","way too low","lowball","low ball offer lol",
+        "that's an insult","never","I wouldn't","cannot","I decline","keeping it","I'll keep it","can’t","won’t do it","no way","ill keep it, no"}) do
+        check("understood as a no: "..text,S.readReply(text,850000)=="no",S.readReply(text,850000))
+    end
+    for text,want in pairs({["no problem"]="yes",["not a problem"]="yes",["no prob, cod it"]="yes",["sure"]="yes",["nvm, deal"]="yes",["never mind, ok"]="yes",["now ok"]="yes",["i know, sure"]="yes",["120g"]="price"}) do
+        check("not a no: "..text,S.readReply(text,850000)==want,S.readReply(text,850000))
+    end
+    t.state,t.intent,t.unread,S.set.cooldown,S.db.contacts=state,intent,nil,cooldown,contacts
+    for i=#t.msgs,2,-1 do table.remove(t.msgs) end
+    S.setOffer(first);S.offer.rows[1].off=nil
+end
 S.offer.rows[1].off=nil
 
 -- Conversations ---------------------------------------------------------------
@@ -508,7 +553,7 @@ bob.outbox={};C_ChatInfo.SendChatMessage=S.realSend
 searchBox:SetText("annie");searchBox.script.OnTextChanged(searchBox,true);step(.2)
 local rows=0;for _,f in ipairs(frames) do if f.thread and f.badge and f:IsVisible() then rows=rows+1 end end
 check("search filters",rows==1,rows);searchBox.script.OnEscapePressed(searchBox);searchBox.script.OnTextChanged(searchBox,true)
-click("Open deals");check("open deals filter",visible("Gone")==nil);for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" then f.script.OnClick(f) end end;step(.2)
+click("Pinned");check("nothing pinned yet",visible("No pinned chats")~=nil and visible("Gone")==nil);for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" then f.script.OnClick(f) end end;step(.2)
 click("Deals");fire("CHAT_MSG_WHISPER","hello again","Gone-TestRealm");step(.2)
 local pop=visible("hello again");check("toast away from chats",pop~=nil)
 pop.parent.script.OnMouseUp(pop.parent);step(.2)
@@ -625,7 +670,7 @@ do
     local bob,annie=S.thread("Bob"),S.thread("Annie")
     local opened,blizzard=0,CreateFrame("Frame")
     blizzard:RegisterEvent("WHO_LIST_UPDATE");blizzard:SetScript("OnEvent",function() opened=opened+1 end)
-    click("Chats");step(70);local n=#who.sent
+    S.showThread(annie);click("Deals");step(70);S.show("Chats");step(.3);step(9);local n=#who.sent
     S.showThread(bob);step(.2)
     check("opening a chat looks up the seller",#who.sent==n+1 and who.sent[#who.sent]=='n-"Bob"' and who.ui==true,who.sent[#who.sent])
     check("lookup shown",visible("Looking up location")~=nil)
@@ -637,7 +682,8 @@ do
     S.showThread(annie);step(.2);check("no lookup right after another",#who.sent==n+1 and visible("Click to find location")~=nil)
     step(6);click("Click to find location");check("click looks up",#who.sent==n+2)
     who.results={};fire("WHO_LIST_UPDATE");step(.3);check("not found is said",visible("Not found, may be offline")~=nil)
-    step(6);S.showThread(bob);step(.2);check("fresh place is reused",#who.sent==n+2 and visible("Ironforge")~=nil)
+    step(6);S.showThread(bob);step(.2);check("a click takes the next chat that is due",#who.sent==n+3 and visible("Ironforge")~=nil,#who.sent-n)
+    step(9);S.showThread(annie);step(6);S.showThread(annie);step(.2);n=#who.sent-2
     step(120);check("old place shows its age",visible("2m ago")~=nil)
     click("Ironforge");check("click refreshes",#who.sent==n+3)
     step(9);check("lost lookup gives up",visible("Looking up")==nil and visible("Ironforge")~=nil and who.ui==false)
@@ -645,6 +691,51 @@ do
     step(6);local real=C_FriendList.SendWho;C_FriendList.SendWho=function() error("no") end
     click("Ironforge");C_FriendList.SendWho=real;opened=0;fire("WHO_LIST_UPDATE");check("refused lookup cleans up",opened==1 and visible("Looking up")==nil)
     blizzard:UnregisterEvent("WHO_LIST_UPDATE")
+end
+
+-- Online ------------------------------------------------------------------------
+do
+    local bob,sent,gone,answers=S.thread("Bob"),{},{},true
+    local line,shown=100,{}
+    local function system(text) line=line+1
+        -- Two chat windows ask about each line, one before and one after the addon sees it.
+        local function window() if not chatFilter(nil,"CHAT_MSG_SYSTEM",text,"","","","","",0,0,"",0,line) then shown[#shown+1]=text end end
+        window();fire("CHAT_MSG_SYSTEM",text,"","","","","",0,0,"",0,line);window()
+    end
+    click("Deals")
+    C_ChatInfo.SendAddonMessage=function(prefix,text,kind,to)
+        assert(#prefix<=16 and #text>0 and kind=="WHISPER")
+        sent[#sent+1]={to=to,at=clock}
+        if answers and (gone[to] or to:find("Thriftyzq")) then queue[#queue+1]=function() system("No player named '"..to.."' is currently playing.") end end
+        return 0
+    end
+    local function count(name,from) local n=0;for i=(from or 0)+1,#sent do if sent[i].to==name then n=n+1 end end return n end
+    local function wait(s) for _=1,s*2 do step(.5);deliver() end end
+    answers=false;wait(65);check("nobody is checked while Chats is closed",#sent==0)
+    S.show("Chats");S.showThread(bob);wait(20)
+    check("silence means nothing before WoW answered once",#sent==1 and S.online(bob)==nil,#sent)
+    answers=true;wait(70)
+    check("a seller who is not reported missing is online",S.online(bob)==true)
+    local from=#sent;wait(60);local last,odd;for i=from+1,#sent do if sent[i].to=="Bob" then if last and math.abs(sent[i].at-last-15)>1 then odd=sent[i].at-last end;last=sent[i].at end end
+    check("checked every 15 seconds",last and not odd,odd)
+    local listed=0;for _,f in ipairs(frames) do if f.thread and f.badge and f:IsVisible() then listed=listed+1;if count(f.thread.seller)==0 then listed=-99 end end end
+    check("also everyone in the list",listed>1,listed)
+    gone.Bob=true;wait(18);check("someone who left is offline",S.online(bob)==false and visible("Offline")~=nil)
+    check("the chat window stays clean",#shown==0,shown[1])
+    do
+        local gale={key=S.playerKey("Gale"),seller="Gale",msgs={},id=100,name=names[100],ask=1000000,offer=800000,max=900000,resale=1100000,state="sent",at=S.now()}
+        table.insert(S.threads(),1,gale);S.showThread(gale)
+        fire("CHAT_MSG_WHISPER","nope sorry","Gale-TestRealm");fire("CHAT_MSG_WHISPER","sorry misstyped","Gale-TestRealm");step(.3)
+        check("no bar for a no or small talk",visible("sorry misstyped")~=nil and visible("Accept 80g")==nil and visible("No thanks")==nil and visible("Counter ")==nil)
+        fire("CHAT_MSG_WHISPER","ok sure","Gale-TestRealm");step(.3);check("a yes brings the bar",visible("Accept at 80g")~=nil)
+        for i,t in ipairs(S.threads()) do if t==gale then table.remove(S.threads(),i);break end end
+        S.showThread(bob);step(.3)
+    end
+    system("No player named 'Bob' is currently playing.");check("your own whisper still gets its answer",#shown==2,#shown)
+    fire("CHAT_MSG_WHISPER","back","Bob-TestRealm");check("a whisper proves they are online",S.online(bob)==true)
+    if SHOT then step(.3);drawPage(SHOT("online")) end
+    gone.Bob=nil;click("Deals");wait(70);check("an old answer does not count",S.online(bob)==nil);S.show("Chats");step(.2)
+    C_ChatInfo.SendAddonMessage=nil
 end
 
 -- COD ---------------------------------------------------------------------------
@@ -702,6 +793,32 @@ do
     fire("TRADE_CLOSED");fire("TRADE_SHOW");step(.3);check("and is back at the next trade",w:IsShown())
     fire("TRADE_CLOSED");step(.3);check("it closes with the trade",not w:IsShown())
     for k in pairs(bob) do bob[k]=nil end;for k,v in pairs(keep) do bob[k]=v end
+    -- WoW Forever: no realms, and UnitName gives the surname as its second value.
+    local list,realm,normal,lots=S.threads(),GetRealmName,GetNormalizedRealmName,{}
+    local saved={};for i,t in ipairs(list) do saved[i]=t end
+    for i=#list,1,-1 do list[i]=nil end
+    for i,l in ipairs(S.lots()) do lots[i]=l end
+    GetRealmName=function() return "" end;GetNormalizedRealmName=GetRealmName
+    local avilla={key="avilla holyblade-",seller="Avilla Holyblade",id=100,name=names[100],offer=800000,max=900000,resale=1100000,ask=1000000,state="agreed",at=S.now(),msgs={{text="ok",at=S.now()}}}
+    list[1]=avilla
+    partner,surname="Avilla","Holyblade";fire("TRADE_SHOW");step(.3)
+    check("a surname is not a realm",w:IsShown() and w.name.text=="Avilla Holyblade")
+    tradeBox={id=100,name=names[100],gold=900000};fire("TRADE_ACCEPT_UPDATE",0,1)
+    check("the trade is compared with the deal",printed[#printed]:find("You agreed 80g",1,true)~=nil)
+    tradeBox.gold=800000;fire("TRADE_ACCEPT_UPDATE",1,1);tradeBox={};fire("TRADE_CLOSED");fire("UI_INFO_MESSAGE",1,"Trade complete.")
+    check("the purchase has the full name",S.lots()[1].from=="Avilla Holyblade" and avilla.state=="bought",S.lots()[1].from)
+    partner,surname="Avilla","Other";fire("TRADE_SHOW");step(.3);check("another surname is another player",not w:IsShown());fire("TRADE_CLOSED")
+    partner,surname="Avilla",nil;TradeFrameRecipientNameText={GetText=function() return "Avilla Holyblade" end}
+    fire("TRADE_SHOW");step(.3);check("the window title helps out",w:IsShown());fire("TRADE_CLOSED");TradeFrameRecipientNameText=nil
+    partner=nil;fire("TRADE_SHOW");step(.3);check("no name yet",not w:IsShown());partner,surname="Avilla","Holyblade";step(1);check("a late name still opens it",w:IsShown());fire("TRADE_CLOSED");step(.3)
+    S.lots()[1].from="Avilla-Holyblade";fire("PLAYER_LOGIN");check("old purchases are repaired",S.lots()[1].from=="Avilla Holyblade")
+    -- Many whispers without an answer do not push out a chat with one.
+    for i=1,130 do S.touch({key="q"..i.."-",seller="Q"..i,id=100,state="sent",msgs={{me=true,text="hi",at=S.now()}}}) end
+    check("chats with a reply are kept",#list==100 and S.thread("Avilla Holyblade")==avilla and S.thread("Q130")~=nil and S.thread("Q1")==nil,#list)
+    GetRealmName,GetNormalizedRealmName,partner,surname=realm,normal,"Bob",nil
+    for i=#list,1,-1 do list[i]=nil end;for i,t in ipairs(saved) do list[i]=t end
+    local now=S.lots();for i=#now,1,-1 do now[i]=nil end;for i,l in ipairs(lots) do now[i]=l end
+    S.historyChanged();S.refresh();step(.2)
 end
 C_AuctionHouse.PlaceBid(55,777700);fire("AUCTION_HOUSE_PURCHASE_COMPLETED",55)
 check("auction purchase recorded",S.cost(102)==777700,S.cost(102))
@@ -741,7 +858,28 @@ do
     click("Close chat");check("all closed",visible("No open chats.")~=nil and visible("Sellers appear here")~=nil)
     check("closing sends nothing",#chat==n)
     tab("Closed");check("closed tab lists them",row(a) and row(b) and row(c) and not row(a).close:IsVisible())
-    press(row(b));click("Reopen");check("reopened",b.state=="sent" and row(b)==nil);tab("All");check("back in the list",row(b)~=nil)
+    press(row(b));local was=b.state
+    click("Add flipper");check("a flipper is added from the chat",S.db.flippers[b.key]==b.seller and visible("Remove flipper")~=nil and b.state==was,S.db.flippers[b.key])
+    check("and gets no offers",S.sellerBlock({seller=b.seller,price=100},50,b.id)=="Known flipper")
+    if SHOT then drawPage(SHOT("chat-flipper")) end
+    click("Remove flipper");check("and taken off again",S.db.flippers[b.key]==nil and visible("Add flipper")~=nil)
+    tab("Pin");tab("Pinned");check("a pinned chat is in its tab, also when closed",b.pinned==true and b.state=="closed" and row(b)~=nil and row(a)==nil and visible("Unpin")~=nil)
+    if SHOT then drawPage(SHOT("pinned")) end
+    do
+        local at=b.at;b.at,b.state=S.now()-90000,"sent";check("pinned chats are not tidied up",#S.oldChats()==0)
+        b.pinned=nil;check("unpinned ones are",S.oldChats()[1]==b);b.pinned,b.at,b.state=true,at,"closed"
+        -- A full list drops the oldest that is not pinned.
+        local keep={};for i,t in ipairs(list) do keep[i]=t end
+        for i=#list,1,-1 do list[i]=nil end
+        for i=1,100 do new("Many"..i,"sent",60) end;list[100]=b
+        local last=list[99];S.touch(new("Extra","sent",0))
+        local has={};for _,t in ipairs(list) do has[t]=true end
+        check("a full list keeps pinned chats",#list==100 and has[b] and not has[last])
+        for i=#list,1,-1 do list[i]=nil end;for i,t in ipairs(keep) do list[i]=t end
+        S.refresh();step(.2)
+    end
+    click("Unpin");check("unpinned again",not b.pinned and row(b)==nil);tab("Closed");press(row(b))
+    click("Reopen");check("reopened",b.state=="sent" and row(b)==nil);tab("All");check("back in the list",row(b)~=nil)
     fire("CHAT_MSG_WHISPER","yes","Ca-TestRealm");step(.2);check("a reply reopens",a.state=="replied" and row(a)~=nil)
     -- Bulk close
     local day=90000
@@ -751,7 +889,7 @@ do
     for i=1,4 do new("Fill"..i,"sent",60) end
     S.refresh();step(.2)
     local shownRows=0;for _,f in ipairs(frames) do if f.thread and f.badge and f:IsVisible() then shownRows=shownRows+1 end end
-    check("list stays full beside the button",shownRows==8,shownRows)
+    check("list stays full beside the button",shownRows==7,shownRows)
     if DUMP_TIDY then drawPage(DUMP_TIDY) end
     if SHOT then drawPage(SHOT("tidy")) end
     S.showThread(old);step(.2);n=#chat
@@ -954,7 +1092,7 @@ do
     for _,v in ipairs({0,1800,3600,5400,604800}) do check("wait text round trip "..v,S.parseWait(S.waitText(v))==v,S.waitText(v)) end
     local offer,contacts=S.offer,S.db.contacts
     local seller={seller="Cooldowntest",price=1000000,qty=1}
-    S.offer={id=100,item=S.items[100],amount=500000,rows={seller},count=0}
+    S.offer={id=100,item=S.items[100],amount=500000,all={seller},rows={seller},count=0}
     S.db.contacts={[S.playerKey("Cooldowntest")]=S.now()-7200}
     S.recheckSellers();check("default cooldown blocks",S.set.cooldown==21600 and seller.skip=="Contacted 2h ago",seller.skip)
     local c=box("6h");type_(c,"1h");c:ClearFocus();step(.5)
@@ -983,7 +1121,7 @@ do
     toggle("formulas");check("type turned back on",has(100) and next(S.db.skipKinds)==nil)
     toggle("rest");check("other types stay",has(100) and not S.kindShown({id=205,name="Thing"}) and not S.kindShown({id=206,name="Thing"}));toggle("rest")
     local boxes=0;for _,f in ipairs(frames) do if f.kind=="CheckButton" and f.kindName and f:IsVisible() then boxes=boxes+1 end end
-    check("one box per type and tier",boxes==18 and #S.kinds==16 and #S.tiers==2,boxes)
+    check("one box per type and tier",boxes==20 and #S.kinds==16 and #S.tiers==4,boxes)
     -- Gear filters, with the original defaults.
     S.watchCatalog[901]="armor/g--";S.watchCatalog[902]="armor/b--";S.watchCatalog[903]="armor/e--";S.watchCatalog[904]="armor/b-c"
     S.watchCatalog[905]="armor/gr-";S.watchCatalog[906]="armor/---"
@@ -1000,7 +1138,10 @@ do
     toggle("gearGreen");check("fixed greens only",shown(901) and not shown(905));toggle("gearGreen")
     toggle("gearRare");check("rare off",not shown(902) and shown(903));toggle("gearRare")
     toggle("gearEpic");check("epic off",not shown(903) and shown(902));toggle("gearEpic")
-    toggle("gearCrafted");check("crafted on",shown(904) and shown(273884) and not shown(907));toggle("gearCrafted")
+    S.watchCatalog[908]="armor/g-c"
+    toggle("gearGreen");check("crafted greens off",not shown(908,2));toggle("gearCrafted")
+    check("crafted greens on, without crafted rares",shown(908,2) and not shown(904) and not shown(273884) and not shown(907));toggle("gearCrafted");toggle("gearGreen")
+    toggle("craftMid");check("crafted rares on",shown(904) and shown(273884) and not shown(273884,4) and not shown(907));toggle("craftMid");S.watchCatalog[908]=nil
     toggle("gearUnknown");check("unknown source on",shown(907) and not shown(907,2) and not shown(907,1) and not shown(907,3,"Thing of the Bear") and not shown(273884));toggle("gearUnknown")
     for _,k in ipairs({"gearGreen","gearRare","gearEpic","gearCrafted","gearUnknown"}) do check("restored "..k,S.set[k]==S.defaults[k]) end
     if DUMP_SETTINGS then drawPage(DUMP_SETTINGS) end
@@ -1089,6 +1230,48 @@ do
     step(6);check("and forgets after a while",visible("Click again")==nil)
     click("Clear do-not-contact list");click("Click again");check("second click clears",next(S.db.blocked)==nil)
     S.db.blocked=blocked;S.refresh();step(.2)
+    -- Known flippers
+    do
+        local old,offer,contacts,asked,realms=S.db.flippers,S.offer,S.db.contacts,S.db.asked,{GetNormalizedRealmName,GetRealmName}
+        S.db.flippers,S.db.contacts,S.db.asked={},{},{}
+        GetNormalizedRealmName=function() return "" end;GetRealmName=function() return "" end
+        local box;for _,f in ipairs(frames) do if f.flippers and f.kind=="EditBox" then box=f end end
+        local function names() local t={};for _,x in ipairs(S.flipperList()) do t[#t+1]=x.name end return table.concat(t,",") end
+        local function add(text) box:SetText(text);box.script.OnEnterPressed(box);step(.2) end
+        click("Settings");click("General");check("no flippers yet",visible("Nobody yet")~=nil)
+        add("loogie  chugger , Bony-Britches,");check("flippers are added",names()=="Bony Britches,Loogie Chugger" and visible("Added 2.")~=nil and box:GetText()=="",names())
+        check("and listed",visible("Loogie Chugger")~=nil and visible("Nobody yet")==nil)
+        add("LOOGIE CHUGGER");check("nobody is added twice",names()=="Bony Britches,Loogie Chugger" and visible("Already on the list")~=nil)
+        add("Loogie, Cara Triel");check("a name without its surname stays to be fixed",#S.flipperList()==3 and box:GetText()=="Loogie" and visible("Add the surname too: Loogie")~=nil)
+        box:SetText("")
+        if SHOT then drawPage(SHOT("flippers")) end
+        S.removeFlipper("cara triel-")
+        local old100,results,at=books[100],browse.results,S.atAH
+        S.atAH=true
+        browse.results={{itemKey={itemID=100,itemLevel=0,itemSuffix=0}}}
+        local function find(...)
+            books[100]={};for i,n in ipairs({...}) do books[100][i]=listing(600+i,100,1000000+i,n) end
+            S.live={};S.findSellers(S.items[100],850000);for _=1,20 do step(.2);deliver() end
+        end
+        local function rows() local t={};for _,r in ipairs(S.offer.rows) do t[#t+1]=r.seller end return table.concat(t,",") end
+        find("Loogie Chugger","Annie Oak","Bony Britches","Ben Elm")
+        check("flippers are not among the sellers",rows()=="Annie Oak,Ben Elm" and S.offer.count==2,rows())
+        check("their price still counts",S.offer.found and S.live[100].first==1000001)
+        add("Ben Elm");check("one added now leaves at once",rows()=="Annie Oak" and S.offer.count==1,rows())
+        S.removeFlipper("ben elm-");check("one removed is back at once",rows()=="Annie Oak,Ben Elm" and S.offer.count==2,rows())
+        -- One added while whispers are being sent
+        local before=#chat
+        S.whisperAll();S.addFlippers("Ben Elm");for _=1,40 do step(.2) end
+        local ben=false;for i=before+1,#chat do if tostring(chat[i].to):find("Ben") then ben=true end end
+        check("nor whispered when added during a run",#chat==before+1 and not ben,#chat-before)
+        find("Loogie Chugger","Bony Britches");click("Deals");step(.2)
+        check("only flippers left",#S.offer.rows==0 and S.offer.count==0 and visible("Only known flippers are selling this")~=nil,S.offer.status)
+        for i=#S.threads(),1,-1 do if S.threads()[i].seller=="Annie Oak" then table.remove(S.threads(),i) end end
+        books[100],browse.results,S.atAH=old100,results,at
+        S.db.flippers,S.offer,S.db.contacts,S.db.asked,S.live=old,offer,contacts,asked,{}
+        GetNormalizedRealmName,GetRealmName=realms[1],realms[2]
+        S.rerank();click("Settings");step(.2)
+    end
     if SHOT then
         for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name);drawPage(SHOT("settings-"..name:gsub(" ","-"):lower())) end
         click("Appearance")
@@ -1500,6 +1683,47 @@ do
     check("a losing item shows the loss at the lowest offer",row(953).offer==600000 and row(953).profit==-125000,row(953).profit)
     check("no offer without a resale value",row(954).offer==nil and row(956).offer==nil and row(954).profit==nil)
     S.db.hidden[951]=S.now();S.rerank();check("hidden by hand stays hidden",have(951)==0);S.db.hidden={};S.rerank();step(.2)
+    if SHOT then
+        S.db.asked[100]=S.db.asked[100] or {}
+        books[100]={}
+        for i,x in ipairs({{"Anna Longname Seller"},{"Ben Deepsouth",3*3600,3480000},{"Cara Triel",26*3600,34825000,true},{"Dan Hornblack",9*3600,3480000,false,3480000}}) do
+            books[100][i]=listing(500+i,100,1000000+i,x[1])
+            if x[2] then S.db.asked[100][S.playerKey(x[1])]={at=S.now()-x[2],offer=x[3],offline=x[4] or nil,no=x[5]} end
+        end
+        local results=browse.results;browse.results={{itemKey={itemID=100,itemLevel=0,itemSuffix=0}}}
+        S.findSellers(S.items[100],850000);for _=1,20 do step(.2);deliver() end;browse.results=results
+        drawPage(SHOT("sellers"));S.offer,S.live=nil,{};S.rerank();step(.2)
+    end
+    -- The circle above the list tells what is in it.
+    local function about(what)
+        for _,f in ipairs(frames) do if f.kind=="FontString" and f.text=="?" and f:IsVisible() then
+            GameTooltip:Clear();f.parent.script.OnEnter(f.parent)
+            return table.concat(GameTooltip.lines,"/"):find(what,1,true)~=nil
+        end end
+    end
+    -- Crafted gear is separate: known by its id, its catalog code or a recipe on the auction house.
+    do
+        local before=S.items
+        S.items={};for id,x in pairs(before) do S.items[id]=x end
+        gear(961,"Coded Blue Boots",3,1000000,9,2000000);S.watchCatalog[961]="armor/b-c"
+        gear(252483,"Dawn Armor",4,1000000,9,2000000)
+        gear(963,"Newly Made Boots",4,1000000,9,2000000);S.items[964]={id=964,name="Plans: Newly Made Boots",quality=3,ask=100,listed=1,sold=0,days=0}
+        S.rerank()
+        check("crafted gear stays out, also good deals",have(961,252483,963)==0 and have(951,952)==2 and S.evaluate(S.items[961])~=nil)
+        for _,id in ipairs({961,252483,963}) do S.toggleFavorite(S.items[id]) end
+        S.setDealsView("Favorites")
+        local items,left=S.favoriteItems();check("also as favorites",#S.shownDeals()==0 and #items==0 and left==3,left)
+        step(.2);check("the empty page says why",visible("Your favorites are all crafted gear")~=nil)
+        S.checkAll(true);S.checked[961]=true;check("nor can they be whispered in bulk",#S.checkedItems()==0);S.checked={}
+        S.setKind("craftMid",true);step(.2);check("mid tier brings back the rare one",have(961)==1 and #S.shownDeals()==1 and about("Hidden: 2 crafted."))
+        S.setKind("craftHigh",true);check("high tier the epic ones",have(961,252483,963)==3 and not about("Hidden: "))
+        S.setDealsView("Deals");S.setKind("boeMid",false);S.setKind("boeHigh",false)
+        check("they work without the other tiers",have(961,252483,963)==3 and have(951,952,953)==0)
+        S.setKind("craftMid",false);check("and one by one",have(961)==0 and have(252483,963)==2);S.setKind("craftHigh",false)
+        check("off hides them all again",have(961,252483,963)==0)
+        for _,id in ipairs({961,252483,963}) do S.toggleFavorite(S.items[id]);instant[id]=nil end;S.watchCatalog[961]=nil
+        S.items=before;S.setKind("boeMid",true);S.setKind("boeHigh",true);step(.2)
+    end
     -- The list: no checkbox unless it is a deal, and a star on every row.
     local function shownRow(id) for _,f in ipairs(frames) do if f.entry and f.star and f.entry.id==id and f:IsVisible() then return f end end end
     local bad,good=shownRow(952),shownRow(100)
@@ -1519,13 +1743,6 @@ do
     S.setOffer(700000);step(.2);check("until one is typed",visible("Enter an offer first.")==nil)
     click("Whisper all");for _=1,20 do step(.2);deliver() end;check("then it is sent",#chat==n+1 and chat[#chat].to=="Vic",#chat-n)
     C_AuctionHouse.GetBrowseResults=results;names[953],names[954]=nil,nil
-    -- The circle above the list tells what is in it.
-    local function about(what)
-        for _,f in ipairs(frames) do if f.kind=="FontString" and f.text=="?" and f:IsVisible() then
-            GameTooltip:Clear();f.parent.script.OnEnter(f.parent)
-            return table.concat(GameTooltip.lines,"/"):find(what,1,true)~=nil
-        end end
-    end
     check("the circle counts the list",about("more BoE shown.") and about("Hidden: "),table.concat(GameTooltip.lines,"/"))
     -- Scan: the lowest ask of the whole list, 100 items per search.
     do

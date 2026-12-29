@@ -84,11 +84,39 @@ local function readTrade()
     got.id,got.name,got.qty,got.cost=id,name,qty,paid
     return got
 end
+-- The name of the player in the trade window, as chats have it. On WoW Forever UnitName gives the surname in place of the realm.
+local function partner()
+    local names={}
+    local function try(name) if name and name~="" then names[#names+1]=name end end
+    local name,second=UnitName("NPC")
+    name,second=S.plain(name),S.plain(second)
+    if name and second and second~="" then try(name..(S.noRealms() and " " or "-")..second) end
+    try(GetUnitName and S.plain((GetUnitName("NPC",true))))
+    -- Without a second part, the title of the trade window may still have the full name.
+    if not second or second=="" then
+        local title=TradeFrameRecipientNameText and S.plain(TradeFrameRecipientNameText:GetText())
+        try(title and title:gsub("%s*%(%*%)$",""))
+        try(name)
+    end
+    for _,x in ipairs(names) do if S.thread(x) then return x end end
+    return names[1]
+end
 S.on("TRADE_SHOW",function()
-    local name,realm=UnitName("NPC")
-    name,realm=S.plain(name),S.plain(realm)
-    trade={from=name and (realm and realm~="" and name.."-"..realm or name)}
+    trade={from=partner(),at=GetTime()}
     S.refresh()
+end)
+-- The name can arrive a moment after the window.
+local nextLook=0
+S.onTick(function(now)
+    if not trade or trade.closed or now-trade.at>5 or now<nextLook or trade.from and S.thread(trade.from) then return end
+    nextLook=now+.5
+    trade.from=partner() or trade.from
+    S.refresh()
+end)
+-- Purchases saved before the surname was understood.
+S.on("PLAYER_LOGIN",function()
+    if not S.noRealms() then return end
+    for _,l in ipairs(S.lots()) do if l.from and not l.from:find(" ",1,true) then l.from=l.from:gsub("%-"," ",1) end end
 end)
 -- While the trade window is open: the chat with that player, if there is one, and what is in the trade as readTrade returns it.
 function S.trading()

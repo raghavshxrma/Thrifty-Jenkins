@@ -3,10 +3,47 @@ local _,S=...
 local GAP=2 -- seconds between whispers
 local NO_PRICE="Enter an offer first."
 
--- Why this seller should not get an offer, or nil.
-function S.sellerBlock(row,offer)
+-- Known flippers: sellers you listed in Settings, because they resell too. They are left out of every list of sellers.
+-- Takes one name or several with commas. Returns how many were added and the names that cannot be right.
+function S.addFlippers(text)
+    local added,wrong=0,{}
+    for name in text:gmatch("[^,;\n]+") do
+        if S.noRealms() then name=name:gsub("%-"," ") end
+        name=name:gsub("%s+"," "):match("^ ?(.-) ?$")
+        if name~="" then
+            -- Without a surname it would never match a seller.
+            if S.noRealms() and not name:find(" ") then wrong[#wrong+1]=name
+            else
+                local key=S.playerKey(name)
+                if not S.db.flippers[key] then
+                    added=added+1
+                    -- Typed in lower case it still reads like a name.
+                    S.db.flippers[key]=name:gsub("^%l",string.upper):gsub(" %l",string.upper)
+                end
+            end
+        end
+    end
+    S.recheckSellers()
+    return added,wrong
+end
+function S.removeFlipper(key)
+    S.db.flippers[key]=nil
+    S.recheckSellers()
+end
+function S.flipperList()
+    local list={}
+    for key,name in pairs(S.db.flippers) do list[#list+1]={key=key,name=name} end
+    table.sort(list,function(a,b) return a.key<b.key end)
+    return list
+end
+
+-- Why this seller should not get an offer for the item, or nil.
+function S.sellerBlock(row,offer,id)
     local key=S.playerKey(row.seller)
+    if S.db.flippers[key] then return "Known flipper" end
     if S.db.blocked[key] then return "Do not contact" end
+    local asked=S.askedBefore(id,row.seller)
+    if asked and asked.no then return asked.no==true and "Said no before" or "Said no to "..S.money(asked.no) end
     local at=S.db.contacts[key]
     if at and S.now()-at<S.set.cooldown then
         return "Contacted "..S.waitText(math.max(60,S.now()-at)).." ago"
@@ -16,10 +53,18 @@ function S.sellerBlock(row,offer)
     if offer and row.price<=offer then return "Asks less than your offer" end
 end
 
+-- all keeps everyone found, so a flipper you take off the list is back at once.
+local function sift(o)
+    o.rows,o.flippers={},0
+    for _,row in ipairs(o.all) do
+        if S.db.flippers[S.playerKey(row.seller)] then o.flippers=o.flippers+1 else o.rows[#o.rows+1]=row end
+    end
+end
 local function mark(o)
+    sift(o)
     local n=0
     for _,row in ipairs(o.rows) do
-        row.skip=S.sellerBlock(row,o.amount) or S.bulk and S.bulk.tried[S.playerKey(row.seller)] and "Already tried" or nil
+        row.skip=S.sellerBlock(row,o.amount,o.id) or S.bulk and S.bulk.tried[S.playerKey(row.seller)] and "Already tried" or nil
         row.pick=not row.skip and not row.off and n<S.set.maxSellers
         if row.pick then n=n+1 end
     end
@@ -27,7 +72,7 @@ local function mark(o)
 end
 -- After a setting changed. A run that is sending checks each seller again by itself.
 function S.recheckSellers()
-    if S.offer and not S.sending then mark(S.offer) end
+    if S.offer then if S.sending then sift(S.offer) else mark(S.offer) end end
     S.refresh()
 end
 function S.cooldownNote()
@@ -45,7 +90,7 @@ function S.findSellers(item,amount,plan)
     if S.sending or S.bulk and not plan then return end
     if not plan then S.bulkNote=nil end
     local localName=S.itemInfo(item.id)
-    local o={id=item.id,item=item,amount=amount,rows={},count=0,typed=plan and plan.typed}
+    local o={id=item.id,item=item,amount=amount,all={},rows={},flippers=0,count=0,typed=plan and plan.typed}
     local before=S.row(item).why
     S.offer=o
     if S.db.variants[item.id] then o.status="This item has random suffixes, so its prices cannot be compared.";return S.refresh() end
@@ -73,7 +118,7 @@ function S.findSellers(item,amount,plan)
                 -- Rows arrive cheapest first, so this keeps each seller's lowest ask.
                 if not byKey[k] then
                     byKey[k]={seller=x.seller,price=x.price,qty=0,off=plan and plan.off[k]}
-                    o.rows[#o.rows+1]=byKey[k]
+                    o.all[#o.all+1]=byKey[k]
                 end
                 byKey[k].qty=byKey[k].qty+x.qty
             end
@@ -91,7 +136,7 @@ function S.findSellers(item,amount,plan)
             o.changed=not o.typed and not (at and at.profit>=0)
         end
         mark(o)
-        if #o.rows==0 then o.status=r.hidden>0 and S.hiddenNote(o) or "Nobody else is selling this right now."
+        if #o.rows==0 then o.status=r.hidden>0 and S.hiddenNote(o) or o.flippers==0 and "Nobody else is selling this right now." or nil
         elseif q.why and before then o.status="Not a deal: "..q.why:lower()..". Check the numbers before sending."
         elseif q.why then o.status="Live prices no longer make this a good flip. Check the numbers before sending."
         else o.status=nil end
@@ -123,7 +168,7 @@ local function start(o,row)
     local q=S.offerQuote(o.item,o.amount)
     t.resale=q and q.resale or o.amount
     t.max=math.min(math.max(q and q.max or 0,o.amount),row.price)
-    t.state,t.was,t.intent,t.counter,t.unread,t.notice="sending",nil,nil,nil,nil,nil
+    t.state,t.was,t.intent,t.counter,t.unread="sending",nil,nil,nil,nil
     local ok,why=S.whisper(t,S.fill(S.set.msgOffer,t,o.amount))
     if ok then S.db.contacts[t.key]=S.now() else t.state="closed" end
     S.touch(t)
@@ -156,7 +201,7 @@ S.onTick(function(now)
     if not s or now<s.at then return end
     local row=s.queue[s.done+1]
     if not row then return S.stopSending("Sent to "..s.done.." seller"..(s.done==1 and "" or "s")..". Replies show up in Chats.") end
-    if not S.sellerBlock(row,s.offer.amount) then
+    if not S.sellerBlock(row,s.offer.amount,s.offer.id) then
         local ok,why=start(s.offer,row)
         if not ok then
             S.stopSending(why.." Sent "..s.done.." of "..#s.queue..".")

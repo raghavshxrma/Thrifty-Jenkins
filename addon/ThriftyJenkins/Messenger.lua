@@ -3,7 +3,7 @@ local _,S=...
 local ui=S.ui
 local text,para,panel,button,hint,color=ui.text,ui.para,ui.panel,ui.button,ui.hint,ui.color
 local LEFT,RIGHT,WIDE=10,280,ui.W-290     -- left pane x, right pane x and width
-local VIEW,BUBBLE=280,380                 -- message area height, widest bubble text
+local VIEW,BUBBLE=358,380                 -- message area height, widest bubble text
 -- Item links read as plain names in one-line previews.
 local function flat(s) return (s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]*:",""):gsub("|r",""):gsub("|H.-|h(.-)|h","%1")) end
 local function when(at)
@@ -18,12 +18,14 @@ local function lastLine(t)
     if o and (not m or o.at>=m.at) then return o.failed and color("bad",o.failed) or "Sending: "..flat(o.text) end
     return m and (m.me and "You: " or "")..flat(m.text) or ""
 end
-local function placeText(t)
+-- unknown is shown when nobody looked yet.
+local function placeText(t,unknown)
     local place,busy=S.place(t)
-    if busy then return color("muted","Looking up location...") end
-    if not place then return color("muted","Click to find location") end
+    local online=S.online(t)
+    if online==false then return color("muted","Offline") end
+    if not place then return color("muted",busy and "Looking up location..." or unknown) end
     local age=S.now()-place.at
-    return (place.area and color("text",place.area) or color("muted","Not found, may be offline"))
+    return (place.area and color("text",place.area) or color("muted",online and "Location not found" or "Not found, may be offline"))
         ..(age>=60 and color("muted","  "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago") or "")
 end
 local function waiting(t) return t.unread or t.state=="replied" or t.state=="agreed" end
@@ -31,7 +33,7 @@ local function waiting(t) return t.unread or t.state=="replied" or t.state=="agr
 local filters={
     {"All",38,function(t,query) return t.state~="closed" or t.unread or query~="" end},
     {"Unread",58,function(t) return t.unread end},
-    {"Open deals",78,function(t) return t.state=="replied" or t.state=="agreed" end},
+    {"Pinned",78,function(t) return t.pinned end},
     {"Closed",60,function(t) return t.state=="closed" end},
 }
 
@@ -58,8 +60,8 @@ local function conversation(parent,x,top,wide,tall,widest,retry)
         bubbles[i]=b
         return b
     end
-    local function layout(t)
-        local y,nb,nl=8,0,0
+    local function layout(t,room)
+        local y,nb,nl=8+room,0,0
         local function label(str,side)
             nl=nl+1
             local l=labels[nl] or text(inner,0,0,wide-36,"","muted")
@@ -121,14 +123,18 @@ local function conversation(parent,x,top,wide,tall,widest,retry)
     local drawn,stamp
     local v={}
     function v.toEnd() at=math.huge end
-    function v.update(t)
+    -- Puts a frame above the bubbles.
+    function v.over(f) f:SetFrameLevel(scroll:GetFrameLevel()+20) end
+    -- room is kept free at the top.
+    function v.update(t,room)
+        room=room or 0
         local out={}
         for _,o in ipairs(t.outbox or {}) do out[#out+1]=o.text..(o.failed or "") end
         local m=t.msgs[#t.msgs]
-        local now=table.concat({#t.msgs,m and m.at or 0,m and m.text or "",date("%j",S.now()),S.set.theme,S.set.accent,table.concat(out,"\n")},"/")
+        local now=table.concat({#t.msgs,m and m.at or 0,m and m.text or "",date("%j",S.now()),S.set.theme,S.set.accent,table.concat(out,"\n"),room},"/")
         if drawn~=t or stamp~=now then
             local follow=drawn~=t or at>=range-4
-            range=layout(t)
+            range=layout(t,room)
             at=follow and range or math.min(at,range)
             scroll:SetVerticalScroll(at)
             drawn,stamp=t,now
@@ -142,25 +148,35 @@ end
 function S.buildMessenger(p)
     local current,problem,filter,query,offset=nil,nil,1,"",0
     local drafts=setmetatable({},{__mode="k"})
-    local function pick(t) current=t;t.unread=nil;problem=nil;S.locate(t);S.refresh() end
+    local shown,rows={},{}
+    -- The chats on screen, the open one first.
+    local function watched()
+        local list={current}
+        for _,r in ipairs(rows) do if r.thread and r.thread~=current and r:IsShown() then list[#list+1]=r.thread end end
+        return list
+    end
+    -- Whose online status is kept up to date: nobody while this page is closed.
+    function S.watched() return p:IsVisible() and watched() or nil end
+    -- WoW allows one location lookup per click, so each click takes the next one that is due.
+    local function locate() for _,t in ipairs(watched()) do if S.locate(t) then return end end end
+    local function pick(t) current=t;t.unread=nil;problem=nil;locate();S.refresh() end
     S.showThread=pick
     local function act(fn)
         if not current or not fn then return end
         local ok,why=fn()
         problem=not ok and why or nil
-        S.locate(current)
+        locate()
         S.refresh()
     end
 
     -- Closes without a message. If it was the open chat, the next one in the list takes its place.
-    local shown
     local function finish(t)
         if t==current then
             local after
             for i,x in ipairs(shown) do if x==t then after=shown[i+1] or shown[i-1];break end end
             S.close(t,true)
             current,problem=after,nil
-            if after then S.locate(after) end
+            locate()
         else S.close(t,true) end
     end
 
@@ -171,24 +187,24 @@ function S.buildMessenger(p)
     local searchHint=text(search,8,-7,200,"Search name or item","faint")
     search:SetScript("OnTextChanged",function(self) query=self:GetText():lower();searchHint:SetShown(query=="");S.refresh() end)
     search:SetScript("OnEscapePressed",function(self) self:SetText("");self:ClearFocus() end)
-    local tabs=ui.segments(side,LEFT,-40,filters,function(i) filter,offset=i,0;S.refresh() end,22)
+    local tabs=ui.segments(side,LEFT,-40,filters,function(i) filter,offset=i,0;locate();S.refresh() end,22)
     local area=CreateFrame("Frame",nil,side)
     area:SetPoint("TOPLEFT",0,-70);area:SetSize(267,424);area:EnableMouseWheel(true)
     local bar=ui.scrollbar(side,258,-72,418,function(to) offset=math.floor(to+.5);S.refresh() end)
-    local rows={}
-    shown={}
     area:SetScript("OnMouseWheel",function(_,d) offset=offset-d;S.refresh() end)
-    for i=1,8 do
+    for i=1,7 do
         local r=CreateFrame("Button",nil,area)
-        r:SetPoint("TOPLEFT",0,-(i-1)*53);r:SetSize(257,52)
+        r:SetPoint("TOPLEFT",0,-(i-1)*60);r:SetSize(257,59)
         r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints()
-        r.mark=ui.rect(r,0,0,3,52,"accent")
+        r.mark=ui.rect(r,0,0,3,59,"accent")
         local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.06)
-        r.icon=ui.icon(r,11,-10,30)
-        r.name=text(r,50,-6,120,"","text","M")
+        r.icon=ui.icon(r,11,-14,30)
+        r.light=ui.light(r,50,-9)
+        r.name=text(r,63,-6,107,"","text","M")
         r.time=text(r,170,-8,56,"","muted",nil,"RIGHT")
         r.item=text(r,50,-22,176,"")
-        r.last=text(r,50,-36,176,"","muted")
+        r.last=text(r,50,-34,176,"","muted")
+        r.place=text(r,50,-46,176,"","muted")
         r.badge=panel(r,230,-29,22,16,"accent",false)
         r.badge.n=text(r.badge,0,-3,22,"","onAccent",nil,"CENTER")
         r.close=button(r,232,-4,20,"x",function() if r.thread then finish(r.thread) end end,"ghost",20)
@@ -203,20 +219,31 @@ function S.buildMessenger(p)
         if current and current.state=="closed" then current,problem=nil,nil end
     end,nil,22)
     hint(sweep,"Close old chats",function() return {"Closes every chat with no activity for 24 hours, without sending anything.",
-        "Unread replies and agreed deals stay open."} end)
+        "Unread replies, agreed deals and pinned chats stay open."} end)
     local noneLeft=para(area,16,-20,230,30,"","muted",nil,"CENTER")
 
     -- Conversation ------------------------------------------------------------
     local none=ui.empty(p,RIGHT+40,-200,WIDE-80)
     local body=CreateFrame("Frame",nil,p);body:SetPoint("TOPLEFT",0,0);body:SetSize(ui.W,ui.PAGE)
-    local name=text(body,RIGHT,-9,380,"","text","L")
+    local lit=ui.light(body,RIGHT,-13)
+    local name=text(body,RIGHT+15,-9,ui.W-445-RIGHT,"","text","L")
     local state=text(body,RIGHT,-31,60)
     local where=CreateFrame("Button",nil,body)
-    where:SetPoint("TOPLEFT",RIGHT+62,-27);where:SetSize(300,18)
-    where.t=text(where,0,-4,300)
+    where:SetPoint("TOPLEFT",RIGHT+62,-27);where:SetSize(ui.W-430-RIGHT-62,18)
+    where.t=text(where,0,-4,ui.W-430-RIGHT-62)
     where:SetScript("OnClick",function() if current then S.locate(current,true) end end)
-    hint(where,"Location",function() return {"Where this player was when last looked up. Updates when you open the chat or send a message.",
-        "Click to look again. WoW allows one lookup every few seconds."} end)
+    hint(where,"Location",function() return {"Where this player was when last looked up. The dot is green while they are online, and is checked every 15 seconds.",
+        "WoW looks up a location only when you click. Any click on this page updates one that is older than 15 seconds."} end)
+    local pin=button(body,ui.W-422,-12,58,"",function()
+        if current then current.pinned=not current.pinned or nil;S.refresh() end
+    end)
+    hint(pin,"Pin",function() return {"Keeps this chat in the Pinned tab, also after it is closed, until you unpin it."} end)
+    local flipper=button(body,ui.W-358,-12,104,"",function()
+        if not current then return end
+        if S.db.flippers[current.key] then S.removeFlipper(current.key) else S.addFlippers(current.seller) end
+    end)
+    hint(flipper,"Known flippers",function() return {"Known flippers are left out of the sellers of every item and never get another offer. You can still chat here.",
+        "The whole list is in Settings, General."} end)
     local invite=button(body,ui.W-248,-12,70,"Invite",function() if current then (C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit)(current.seller) end end)
     hint(invite,"Invite to group",function() return {"Makes it easier to meet up and trade."} end)
     local done=button(body,ui.W-172,-12,86,"Close chat",function()
@@ -246,14 +273,13 @@ function S.buildMessenger(p)
 
     local talk=conversation(body,RIGHT,-106,WIDE,VIEW,BUBBLE,function(e) act(function() return S.retry(current,e) end) end)
 
-    -- Suggested replies ---------------------------------------------------------
-    local step=panel(body,RIGHT,-392,WIDE,72)
-    local flag=ui.rect(step,0,0,3,72,"accent")
-    local advice=para(step,14,-9,WIDE-28,26)
+    -- Only there when they said yes or named a price, or when something is wrong.
+    local step=panel(body,RIGHT,-106,WIDE-8,44,"raised","accent")
+    talk.over(step)
+    local advice=para(step,12,-9,WIDE-310,28)
     local nextFn
-    local primary=button(step,14,-39,180,"",function() act(nextFn) end,"primary")
-    local accept=button(step,200,-39,150,"",function() act(function() return S.accept(current,current.counter or current.offer) end) end)
-    local decline=button(step,356,-39,100,"No thanks",function() act(function() return S.close(current) end) end)
+    local primary=button(step,WIDE-150,-10,132,"",function() act(nextFn) end,"primary")
+    local accept=button(step,WIDE-286,-10,130,"",function() act(function() return S.accept(current,current.counter) end) end)
 
     -- Reply box. Enter sends and keeps typing. Drafts are kept per conversation.
     local box=panel(body,RIGHT,-470,WIDE-78,48,"input")
@@ -311,6 +337,7 @@ function S.buildMessenger(p)
                 r.icon.item(t.id)
                 r.name:SetText(t.unread and color("head",S.shortName(t.seller)) or S.shortName(t.seller))
                 r.time:SetText(when(t.at or S.now()))
+                r.light.set(S.online(t));r.place:SetText(placeText(t,"Location unknown"))
                 r.item:SetText(color(st[2],st[1]).."  "..S.colorName(t.id,t.name))
                 r.last:SetText(lastLine(t))
                 r.close:SetShown(t.state~="closed")
@@ -318,14 +345,14 @@ function S.buildMessenger(p)
                 r.badge.n:SetText(tostring(tonumber(t.unread) or 1))
             end
         end
-        noneLeft:SetText(#shown==0 and (query~="" and "No matches." or filter==1 and (replied and "No open chats." or S.threads()[1] and "No replies yet." or "") or "Nothing here right now.") or "")
+        noneLeft:SetText(#shown==0 and (query~="" and "No matches." or filter==1 and (replied and "No open chats." or S.threads()[1] and "No replies yet." or "") or filters[filter][1]=="Pinned" and "No pinned chats. Open a chat and click Pin." or "Nothing here right now.") or "")
         tabs.set(filter)
     end
 
     -- For the click on the Chats tab, which shows a chat without picking one.
     function S.locateShown()
         if not current then drawList() end
-        if current then S.locate(current) end
+        locate()
     end
 
     return function()
@@ -339,10 +366,12 @@ function S.buildMessenger(p)
         if not current then return end
         local t=current
         local who=S.shortName(t.seller)
-        name:SetText(who)
+        name:SetText(who);lit.set(S.online(t))
         local st=S.states[t.state] or S.states.closed
         state:SetText(color(st[2],st[1]))
-        where.t:SetText(placeText(t))
+        where.t:SetText(placeText(t,"Click to find location"))
+        pin:SetText(t.pinned and "Unpin" or "Pin");pin.style(t.pinned and "picked" or "normal")
+        flipper:SetText(S.db.flippers[t.key] and "Remove flipper" or "Add flipper")
         block:SetText(S.db.blocked[t.key] and "Unblock" or "Block")
         done:SetText(t.state=="closed" and "Reopen" or "Close chat")
         cardIcon.item(t.id);cardItem:SetText(S.colorName(t.id,t.name))
@@ -357,21 +386,17 @@ function S.buildMessenger(p)
         prices[5].value:SetText(ui.profit(gain))
 
         if drawn~=t then reply:SetText(drafts[t] or "");drawn=t end
-        talk.update(t)
         placeholder:SetText("Message "..who);placeholder:SetShown(reply:GetText()=="")
 
         local label,fn,why=S.suggest(t)
         nextFn=fn
         primary:SetShown(label~=nil);if label then primary:SetText(label) end
-        local say=problem and color("bad",problem) or t.mail and color(t.mail.good and "good" or "bad",t.mail.text)
-            or t.notice or why or t.state=="sent" and "Waiting for a reply." or ""
-        advice:SetText(say)
-        step:SetShown(say~="" or label~=nil or t.state=="replied")
-        flag:SetShown(label~=nil or t.state=="agreed")
-        local price=t.counter or t.offer
-        accept:SetText("Accept "..S.money(price))
-        accept:SetShown(t.state=="replied" and label~="Accept at "..S.money(price))
-        decline:SetShown(t.state=="replied" and label~="No thanks")
+        local say=problem and color("bad",problem) or t.mail and color(t.mail.good and "good" or "bad",t.mail.text) or why
+        advice:SetText(say or "")
+        step:SetShown(say~=nil)
+        accept:SetText("Accept "..S.money(t.counter))
+        accept:SetShown(label~=nil and t.counter~=nil and t.intent=="price" and label~="Accept at "..S.money(t.counter))
+        talk.update(t,say and 46 or 0)
     end
 end
 

@@ -20,6 +20,8 @@ S.defaults={
     gearUnknown=false,  -- not in the item catalog, so it may be crafted
     boeMid=false,       -- every rare, and every epic, piece of gear, whatever the limits; see S.tiers
     boeHigh=false,
+    craftMid=false,     -- the same for gear a profession makes, which is never listed while these are off
+    craftHigh=false,
     sound=true,
     hoverChart=true,    -- price and sales graph when hovering over an item
     autoOpen=true,      -- open with the auction house
@@ -145,6 +147,8 @@ function S.playerKey(name)
     realm=realm or (GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName() or ""
     return player:lower().."-"..realm:lower():gsub("[%s%-']","")
 end
+-- WoW Forever has no realms in names. Players have a surname instead: "Avilla Holyblade".
+function S.noRealms() return S.playerKey("x")=="x-" end
 function S.shortName(name) return name:match("^([^%-]+)") or name end
 
 -- Startup -------------------------------------------------------------------
@@ -154,7 +158,7 @@ S.on("ADDON_LOADED",function(name)
     local db=ThriftyJenkinsDB
     db.settings=db.settings or {}
     for k,v in pairs(S.defaults) do if db.settings[k]==nil then db.settings[k]=v end end
-    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites"}) do db[k]=db[k] or {} end
+    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers"}) do db[k]=db[k] or {} end
     S.db,S.set=db,db.settings
     -- These three types are now one, which starts off only if all of them were off.
     local skip=db.skipKinds

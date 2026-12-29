@@ -62,7 +62,7 @@ function S.buildSettings(p)
             {"Minimum return %","15 is 15s on every 1g you pay.","minROI",number(1,500),tostring},
             {"Minimum sold / day","Higher resells faster.","minSold",number(1,1000),tostring}})
         para(f,X+4,-254,360,40,"Lower numbers show more items. Lowering one never hides a deal.","muted")
-        local card=panel(f,X+384,-60,370,326)
+        local card=panel(f,X+384,-60,370,350)
         text(card,16,-14,330,"Item types to show","head","M")
         local function kind(k,x,y)
             local b=U.check(card,x,y,k[2],140,function(on) S.setKind(k[1],on) end)
@@ -72,8 +72,8 @@ function S.buildSettings(p)
         end
         for i,k in ipairs(S.kinds) do kind(k,16+math.floor((i-1)/8)*172,-44-(i-1)%8*25) end
         U.rect(card,16,-246,338,1,"line")
-        for i,k in ipairs(S.tiers) do kind(k,16+(i-1)*172,-258) end
-        para(card,16,-284,338,30,"These show every item of that tier, also when it is over budget, sells slowly or its type is off above.","muted")
+        for i,k in ipairs(S.tiers) do kind(k,16+(i-1)%2*172,-258-math.floor((i-1)/2)*25) end
+        para(card,16,-309,338,30,"These show every item of that tier, also when it is over budget, sells slowly or its type is off above.","muted")
     end
 
     local function offers(f)
@@ -243,6 +243,33 @@ function S.buildSettings(p)
         end,function() S.db.hidden,S.db.variants={},{};S.rerank() end)
         clear(-78,"Clear do-not-contact list","Sellers you blocked or who asked you to stop can get offers again.",function() return S.db.blocked end,
             function() S.db.blocked={} end)
+
+        card=panel(f,X,-358,WIDE,U.PAGE-368)
+        text(card,16,-14,200,"Known flippers","head","M")
+        local note=text(card,16,-120,330,"")
+        para(card,16,-36,330,42,"Sellers who also flip. They are left out of the sellers of every item, in Deals and Favorites, and never whispered.","muted")
+        local name
+        local function add()
+            local typed=name:GetText()
+            if not typed:find("%S") then return end
+            local n,wrong=S.addFlippers(typed)
+            -- What was not added stays in the box to be fixed.
+            name:SetText(table.concat(wrong,", "))
+            note:SetText(#wrong>0 and color("bad","Add the surname too: "..table.concat(wrong,", "))
+                or n>0 and color("good","Added "..n..".") or color("muted","Already on the list."))
+            S.refresh()
+        end
+        name=U.edit(card,16,-84,236,add)
+        name:SetMaxLetters(400);name.flippers=true
+        hint(name,"Name",function() return {S.noRealms() and "First name and surname, like Avilla Holyblade." or "Like Annie, or Annie-Realm for another realm.","Separate several names with commas."} end)
+        button(card,260,-84,86,"Add",function() add();name:ClearFocus() end)
+        local list=U.list(card,376,-10,U.PAGE-388,{{"Name",264},{"",84,nil,nil,{"Remove",function(e) S.removeFlipper(e.key);note:SetText("") end}}},
+            function(e) return e.name,"" end,function() end)
+        local none=text(list.card,8,-34,340,"Nobody yet. Type a name and press Enter.","muted")
+        boxes[#boxes+1]=function()
+            local all=S.flipperList()
+            list.update(all);none:SetShown(#all==0)
+        end
     end
 
     -- Sections

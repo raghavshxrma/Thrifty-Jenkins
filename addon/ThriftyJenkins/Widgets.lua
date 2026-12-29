@@ -63,6 +63,17 @@ local function help(parent,x,y,title,fn)
     return f
 end
 
+-- A small round light: green when on, gray when not.
+local function light(parent,x,y)
+    local t=parent:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("TOPLEFT",x,y);t:SetSize(8,8)
+    local mask=parent:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(t);t:AddMaskTexture(mask)
+    function t.set(on) local c=S.theme[on and "good" or "muted"];t:SetColorTexture(c[1],c[2],c[3],on and 1 or .7) end
+    return t
+end
+
 -- Fill, border and text. One primary button per area: the step that most likely comes next.
 local KINDS={
     primary={"accent","accent","onAccent"},normal={"raised","line","text"},ghost={nil,nil,"muted"},
@@ -440,6 +451,6 @@ local function empty(parent,x,y,w)
 end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
-S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

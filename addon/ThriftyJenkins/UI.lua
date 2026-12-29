@@ -14,8 +14,10 @@ local function buildDeals(p)
     local info=U.help(p,14,-11,"What this list shows",function()
         local lines={}
         if S.dealsView=="Favorites" then
-            local n=#S.favorites()
+            local items,left=S.favoriteItems()
+            local n=#items
             lines[1]=n..(n==1 and " favorite" or " favorites")..", whatever your limits. Click a star to remove it."
+            if left>0 then lines[2]="Hidden: "..left.." crafted. Turn on craftable BoE in Settings, Deal limits, to see "..(left==1 and "it" or "them").."." end
         else lines={S.hiddenLines()} end
         local note=S.scanNote
         if note then lines[#lines+1]="Last scan "..S.waitText(math.max(60,S.now()-note.at)).." ago: "..note.text end
@@ -91,16 +93,18 @@ local function buildDeals(p)
     end
     local sellers=U.list(chosen,0,-34,168,{
         {"",24},
-        {"Seller",164,function(r) return S.shortName(r.seller):lower() end},
-        {"Asks",78,function(r) return r.price end,right=true},
-        {"Has",44,function(r) return r.qty end,"Copies this seller has listed.",right=true},
-        {"Whispered before",142,function(r) local x=before(r);return x and x.at end,"When you last whispered this seller about this item, and your offer. Whispers about other items do not count here.",indent=16},
-        {"Status",174,function(r) return r.pick and "1" or r.skip and "3"..r.skip or r.off and "2" or "4" end,indent=16}},
+        {"Seller",124,function(r) return S.shortName(r.seller):lower() end},
+        {"Asks",72,function(r) return r.price end,right=true},
+        {"Has",36,function(r) return r.qty end,"Copies this seller has listed.",right=true},
+        {"Wspr before",148,function(r) local x=before(r);return x and x.at end,"When you last whispered this seller about this item, your offer, and if they were online. An offline seller did not get the whisper. Whispers about other items do not count here.",indent=16},
+        {"Declined",60,function(r) local x=before(r);return x and (x.no and 2 or 1) end,"Yes if they said no to your offer for this item. They are skipped for it. No if you whispered them and they did not say no, also when they never answered."},
+        {"Status",162,function(r) return r.pick and "1" or r.skip and "3"..r.skip or r.off and "2" or "4" end,indent=16}},
         function(r)
             local asked=before(r)
             local note=r.pick and color("good","Will be whispered") or color("muted",r.skip or r.off and "Skipped by you" or "Over your limit per item")
             return "",r.skip and color("muted",S.shortName(r.seller)) or S.shortName(r.seller),S.money(r.price),tostring(r.qty),
-                asked and color("warn",ago(S.now()-asked.at)..(asked.offer and ", "..S.money(asked.offer) or "")) or color("muted","No"),note
+                asked and color("warn",ago(S.now()-asked.at)..(asked.offer and ", "..S.money(asked.offer) or "")..", ")..(asked.offline and color("muted","offline") or color("good","online")) or color("muted","No"),
+                asked and (asked.no and color("bad","Yes") or color("good","No")) or color("muted","--"),note
         end,
         function(r) S.toggleSeller(r) end,nil,
         {on=function(r) return r.pick end,toggle=function(r) S.toggleSeller(r) end,open=function(r) return not r.skip end,
@@ -150,6 +154,7 @@ local function buildDeals(p)
         if #data>0 then none.set()
         elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
         elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
+        elseif starred and next(S.db.favorites) then none.set("Your favorites are all crafted gear","Turn on craftable mid or high tier BoE to see them here.","Open limits",adjust)
         elseif starred then none.set("No favorites yet","Click the star in front of an item in the deals list to keep it here.","See all deals",function() S.show("Deals","Deals") end)
         else none.set("Nothing matches your limits right now","Lower the minimums or turn on more item types.","Open limits",adjust) end
 
@@ -160,7 +165,7 @@ local function buildDeals(p)
             icon.item(o.id)
             name:SetText(S.colorName(o.id,o.item.name,o.item.quality))
             local held=S.committed(o.id)
-            about:SetText((#o.rows>0 and #o.rows..(#o.rows==1 and " seller" or " sellers")..", "..o.count.." to whisper" or o.busy and "Finding sellers..." or "No sellers to show")
+            about:SetText((#o.rows>0 and #o.rows..(#o.rows==1 and " seller" or " sellers")..", "..o.count.." to whisper" or o.busy and "Finding sellers..." or o.flippers>0 and "Only known flippers are selling this" or "No sellers to show")
                 ..(held>0 and color("warn","    You already have "..held.." agreed or bought") or ""))
         end
         resells.value:SetText(q and S.money(q.resale) or "--")
@@ -375,8 +380,7 @@ end
 -- Makes the Deals tab a menu: its arrow opens it, and so does the tab itself when it is already open.
 local function buildDealsMenu(b)
     local open=dropdown(10,-73,150,function()
-        local n=0
-        for _ in pairs(S.db.favorites) do n=n+1 end
+        local n=#S.favoriteItems()
         local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
         return {entry("All deals","Deals"),entry("Favorites ("..n..")","Favorites")}
     end)
@@ -396,6 +400,7 @@ local function build()
     U.backdrop(win,"bg","line")
     win:EnableMouse(true);win:SetMovable(true);win:SetClampedToScreen(true);win:RegisterForDrag("LeftButton")
     win:SetScript("OnDragStart",win.StartMoving);win:SetScript("OnDragStop",win.StopMovingOrSizing)
+    win:SetScript("OnMouseDown",function() if tab=="Chats" then S.locateShown() end end)
     win:SetScript("OnShow",S.refresh);win:SetScript("OnHide",function() closeMenu();S.refresh() end)
     win:Hide()
     table.insert(UISpecialFrames,"ThriftyJenkinsWindow")

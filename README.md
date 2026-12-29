@@ -35,6 +35,9 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - **Mid tier BoE** and **High tier BoE** in Settings, Deal limits, list every rare (blue) or epic (purple) weapon, armor piece, shield, trinket,
   ring and necklace, also when it is over budget, sells slowly, makes no profit or its type is off. Those that are not a deal come after the deals
   with a gray offer and no checkbox, so **Whisper checked items** never includes them. Click one to see its sellers and why it is not a deal.
+- **Craftable mid tier BoE** and **Craftable high tier BoE** below them do the same for rare and epic gear that a profession can make. While they
+  are off, that gear never shows up in Deals or Favorites, not even a good deal. Starred items stay saved and come back when you turn them on.
+  Gear counts as crafted if the item lists say so or if its recipe is on the auction house.
 - Click the star in front of an item to add it to your favorites. The arrow on the **Deals** tab switches between all deals and **Favorites**, which
   shows every starred item whatever your limits. All of them can be checked, and **Whisper checked items** then ignores your limits and your gold too.
   It only skips favorites without an offer and those that would lose money. Favorites are shared by all your characters on the account.
@@ -57,6 +60,10 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - Click the auction house name at the top to pick another one that your service downloads.
 - Lists have a scrollbar you can drag. The mouse wheel works too.
 - **Reset hidden items** and **Clear do-not-contact list** in Settings, General, ask for a second click.
+- **Known flippers** in Settings, General, is for sellers who resell too. Type a name, or several with commas, and press Enter. Their listings are
+  left out of the sellers of every item, in Deals and Favorites, and they are never whispered. **Add flipper** above a chat adds that
+  player without typing. **Remove** brings them back. The item itself stays
+  in the list, and their price still counts for **Lowest ask**, because you would compete with it. The list is shared by all your characters.
 - **Window size** in Appearance makes the window, reply alerts and graphs smaller or larger, from 50% to 200%. It stops at the largest size
   that fits your screen.
 - **Close my bags when the auction house opens** in Settings, General, closes the bags that WoW, BetterBags or EllesmereUI open with it. It is off
@@ -66,18 +73,28 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - The checkbox above the list checks or unchecks every deal, also those you have to scroll to. **Whisper checked items** then works through
   them, best deals first, using live prices. It never offers more than the list showed when you clicked, and skips items that are no longer a
   good deal. Keep the auction house open. If you stop it, the items it has not finished stay checked.
-- **Whispered before** in the list of sellers shows when you last whispered that seller about that item, and your offer. It is remembered for
-  90 days, for all your characters on the account. **Status** is about the whisper cooldown, which counts whispers about any item.
+- **Wspr before** in the list of sellers shows when you last whispered that seller about that item, your offer, and whether they were
+  online. An offline seller did not get the whisper and can be tried again. It is remembered for 90 days, for all your characters on the account.
+  **Declined** is Yes if they said no to your offer for that item and No if they did not, or never answered.
+  **Status** is about the whisper cooldown, which counts whispers about any item.
+- A seller who said no to your offer is skipped for that item for 90 days after your last whisper about it, also at a higher offer. Other items are
+  not affected. It is lifted when they name a price without a no, or say yes to a new offer. You can still make one from Chats. Someone
+  who answers that the item is already sold is not skipped.
 - Empty the three price boxes on the Sell tab to go back to the suggested price. Tab moves to the next box.
 - Whispers go out 2 seconds apart, once per seller every 6 hours. Change the 6 hours with **Whisper cooldown** in Settings, for
   example `30m`, `12h` or `0` for no wait. Offline sellers can be retried.
 - When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.
   Hover over one to read the message before sending it.
 - Chats lists only sellers who have replied. Offers without a reply stay out of the list, also when you search.
-- The line under a seller's name shows their zone, from a `/who` lookup when you open the chat or send a message. Click it to look again.
-  WoW allows one lookup every few seconds, and only after a click or key press.
+- The dot beside a seller's name, in the list and in the chat, is green while they are online and gray when they are not or it is not known. It is
+  checked every 15 seconds for the chats on screen. For that the addon sends them a tiny addon message, which players do not see, and WoW
+  answers if they are offline. That answer is kept out of your chat window.
+- Their zone comes from a `/who` lookup. WoW allows that only after a click, one every few seconds, so it cannot update by itself: any click on the
+  Chats page looks up the next chat on screen whose zone is older than 15 seconds, the open one first. Click the zone to look again at once.
+- When a seller says yes or names a price, a bar above the messages has a button to accept or counter. Warnings about COD mail show there too.
 - Close a chat with the x on its row, or **Close old chats** for everything without activity for 24 hours. Nothing is sent.
-  Unread replies and agreed deals stay open. Closed chats move to the **Closed** tab, where you can reopen them, and a new reply brings one back.
+  Unread replies, agreed deals and pinned chats stay open. Closed chats move to the **Closed** tab, where you can reopen them, and a new reply brings one back.
+- **Pin** above a chat keeps it in the **Pinned** tab, also after it is closed, until you click **Unpin**.
 - When you trade with a seller you whispered, their chat opens beside the trade window, with the agreed price and your profit. It says whether the
   item and the gold in the trade match that price, and you can reply from there.
 - COD mail and trades are compared with what you agreed. A mismatch prints a warning.

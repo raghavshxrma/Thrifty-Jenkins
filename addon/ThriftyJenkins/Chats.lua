@@ -2,7 +2,7 @@
 local _,S=...
 
 S.states={ -- label, and its role in the theme
-    sending={"Sending","muted"},sent={"Waiting","muted"},offline={"Offline","muted"},
+    sending={"Sending","muted"},sent={"Waiting","muted"},offline={"Not sent","muted"},
     replied={"Replied","warn"},agreed={"Agreed","good"},bought={"Bought","sold"},closed={"Closed","muted"},
 }
 function S.threads()
@@ -13,13 +13,23 @@ function S.thread(seller)
     local key=S.playerKey(seller)
     for i,t in ipairs(S.threads()) do if t.key==key then return t,i end end
 end
--- Newest activity first. Keeps the most recent 100 conversations.
+-- Newest activity first. Keeps 100 conversations: the oldest go first, those without a reply before all others and
+-- pinned ones last.
 function S.touch(t)
     local list=S.threads()
     for i,x in ipairs(list) do if x==t then table.remove(list,i);break end end
     t.at=S.now()
     table.insert(list,1,t)
-    while #list>100 do table.remove(list) end
+    while #list>100 do
+        local at,quiet
+        for i=#list,2,-1 do
+            if not list[i].pinned then
+                at=at or i
+                if not S.hasReply(list[i]) then quiet=i;break end
+            end
+        end
+        table.remove(list,quiet or at or #list)
+    end
     S.refresh()
 end
 function S.unread()
@@ -45,12 +55,12 @@ function S.reopen(t)
     t.was=nil
     S.touch(t)
 end
--- Listed chats to tidy up: nothing happened for a day, and no unread reply or agreed deal is waiting.
+-- Listed chats to tidy up: nothing happened for a day, not pinned, and no unread reply or agreed deal is waiting.
 local OLD=86400
 function S.oldChats()
     local list={}
     for _,t in ipairs(S.threads()) do
-        if S.hasReply(t) and t.state~="closed" and t.state~="agreed" and t.state~="sending" and not t.unread and S.now()-(t.at or 0)>=OLD then list[#list+1]=t end
+        if S.hasReply(t) and t.state~="closed" and t.state~="agreed" and t.state~="sending" and not t.unread and not t.pinned and S.now()-(t.at or 0)>=OLD then list[#list+1]=t end
     end
     return list
 end
@@ -92,14 +102,18 @@ local function has(s,words)
     return false
 end
 -- Returns stop, price, no, yes, question or nil. price also returns the amount.
+-- The third value is true for a no because the item was just sold, and for a higher price that came with a no: "no, 500g".
+local NO={"no+","na+h+","naw+","nope+","nop","nty","negative","not","never","can't","cant","cannot","won't","wont","don't","dont","wouldn't","wouldnt",
+    "couldn't","couldnt","ain't","aint","isn't","isnt","gone","too low","so low","very low","way low","low ?ball%a*","too cheap","too little","pass","decline%a*","refuse%a*",
+    "keeping","i'll keep","ill keep","insult%a*"}
 function S.readReply(text,offer)
-    local s=strip(text):lower():gsub("[’`]","'")
+    local s=strip(text):lower():gsub("’","'"):gsub("`","'")
     if has(s,{"stop whispering","stop messaging","don't whisper","dont whisper","stop spamming","reported","leave me alone"}) then return "stop" end
-    if has(s,{"already sold","just sold","sold it","sold them"}) then return "no" end
+    if has(s,{"already sold","just sold","sold it","sold them"}) then return "no",nil,true end
     local price=S.readPrice(text,offer)
-    if price and price~=offer then return "price",price end
-    local plain=s:gsub("no problem",""):gsub("no worries",""):gsub("why not","")
-    if has(plain,{"no","nah","nope","not","can't","cant","won't","wont","don't","dont","gone","too low","pass"}) then return "no" end
+    local plain=s:gsub("not? a? ?problem",""):gsub("no prob%f[%A]",""):gsub("no worries",""):gsub("why not",""):gsub("never ?mind","")
+    if price and price~=offer then return "price",price,offer~=nil and price>offer and has(plain,NO) or nil end
+    if has(plain,NO) then return "no" end
     if price or has(s,{"yes","yeah","yea","yep","yup","ya","sure","ok","okay","k","deal","sold","sounds good","cod","works","fine","done"}) or s~=plain then
         if s:find("%?") and not has(s,{"yes","yeah","yea","yep","sure","ok","okay","deal"}) then return "question" end
         return "yes"
@@ -110,12 +124,22 @@ end
 -- Who was whispered about which item --------------------------------------------
 -- Kept apart from the chats, because a chat only knows the last item and old chats are dropped.
 local KEEP=90*86400
-local function remember(id,key,at,offer)
+local function remember(id,key,at,offer,offline)
     local asked=S.db.asked
     asked[id]=asked[id] or {}
-    asked[id][key]={at=at,offer=offer}
+    local last=asked[id][key]
+    asked[id][key]={at=at,offer=offer,offline=offline,no=last and last.no}
 end
--- The last whisper to this seller about this item: at and offer, or nil. offer can be unknown.
+-- A no, also one with a higher price, holds for that item until the seller only names a price or says yes to a new offer. "ok" after your "no worries" is no yes.
+-- Someone who sold theirs did not refuse.
+local function answered(id,key,intent,flag,offered)
+    local x=S.db.asked[id] and S.db.asked[id][key]
+    if not x then return end
+    if intent=="stop" or intent=="no" and not flag or intent=="price" and flag then x.no=x.offer or true
+    elseif intent=="price" or intent=="yes" and offered then x.no=nil end
+end
+-- The last whisper to this seller about this item, or nil: at, offer (can be unknown), offline if it did not reach them,
+-- and no if they declined: the price they said no to, or true if that is unknown.
 function S.askedBefore(id,seller)
     local item=S.db.asked[id]
     return item and item[S.playerKey(seller)]
@@ -130,6 +154,23 @@ S.on("PLAYER_LOGIN",function()
                 id=tonumber(m.text:match("|Hitem:(%d+)")) or id or t.id
                 if id then remember(id,t.key,m.at,id==t.id and t.offer or nil) end
             end end
+        end end
+    end
+    if S.db.answersRead~=2 then
+        -- Once, for replies from before declines were remembered.
+        S.db.answersRead=2
+        for _,threads in pairs(S.db.chats) do for _,t in ipairs(threads) do
+            local id,offered
+            for _,m in ipairs(t.state~="agreed" and not S.isBought(t) and t.msgs or {}) do
+                if m.me then
+                    id=tonumber(m.text:match("|Hitem:(%d+)")) or id or t.id
+                    offered=offered or S.readPrice(m.text)~=nil
+                elseif id then
+                    local intent,_,flag=S.readReply(m.text,id==t.id and t.offer or nil)
+                    answered(id,t.key,intent,flag,offered)
+                    offered=false
+                end
+            end
         end end
     end
     for id,sellers in pairs(S.db.asked) do
@@ -176,7 +217,6 @@ function S.retry(t,entry)
     if not ok then return false,why end
     for i,o in ipairs(t.outbox) do if o==entry then table.remove(t.outbox,i);break end end
     if t.state=="offline" then t.state="sending";S.db.contacts[t.key]=S.now() end
-    t.notice=nil
     S.touch(t)
     return true
 end
@@ -184,6 +224,76 @@ S.on("PLAYER_LOGIN",function() for _,t in ipairs(S.threads()) do settle(t,"Not c
 S.onTick(function()
     for _,t in ipairs(S.threads()) do
         if t.pendingAt and S.now()-t.pendingAt>15 then t.pendingAt=nil;settle(t,"Not confirmed");S.refresh() end
+    end
+end)
+
+local function systemPattern(text)
+    if not text then return end
+    return "^"..text:gsub("([%^%$%(%)%.%[%]%*%+%-%?])","%%%1"):gsub("%%s","(.+)").."$"
+end
+local notFound,ignored=systemPattern(ERR_CHAT_PLAYER_NOT_FOUND_S),systemPattern(CHAT_IGNORED)
+
+-- Who is online -------------------------------------------------------------
+-- WoW cannot be asked whether a player is online. But an addon message, which players never see, is answered with
+-- "No player named ..." when they are not. Without that answer they are online. The answers are kept out of the chat window.
+-- First a name nobody has is tried: only if WoW answers that one does silence mean anything.
+local PREFIX,EVERY,SILENCE,LATE,STALE="ThriftyJenkins",15,3,12,60
+local presence,pings,asked,hidden={},{},{},{}
+local works,nextPing,nextTry=false,0,0
+local function seen(key,on) presence[key]={on=on,at=S.now()};S.refresh() end
+-- true, false, or nil when that is not known.
+function S.online(t)
+    local p=presence[t.key]
+    if p and S.now()-p.at<=STALE then return p.on end
+end
+-- True if this line only answers a check. Every chat window asks about the same line.
+local function isAnswer(text,line)
+    text,line=S.plain(text),S.plain(line)
+    if type(text)~="string" then return false end
+    local id=type(line)=="number" and line>0 and line or text
+    if hidden[id] and (id~=text or GetTime()-hidden[id]<1) then return true end
+    local name=notFound and text:match(notFound)
+    local key=name and S.playerKey(name)
+    local ping=key and pings[key]
+    if not ping or GetTime()-ping.at>LATE then return false end
+    pings[key],hidden[id],works=nil,GetTime(),true
+    if not ping.probe then seen(key,false) end
+    return true
+end
+local addFilter=ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter or ChatFrame_AddMessageEventFilter
+if addFilter then addFilter("CHAT_MSG_SYSTEM",function(_,_,text,...) return isAnswer(text,(select(10,...))) end) end
+local function ping(key,name,probe)
+    pings[key]={at=GetTime(),probe=probe}
+    local ok,a,b=pcall(C_ChatInfo.SendAddonMessage,PREFIX,"?","WHISPER",name)
+    local result=b or a
+    local codes=Enum.SendAddonMessageResult or {}
+    if ok and result==(codes.TargetOffline or 12) then
+        works=true
+        if not probe then pings[key]=nil;seen(key,false) end
+    elseif not ok or result~=true and result~=(codes.Success or 0) then pings[key]=nil end
+end
+S.onTick(function(now)
+    for key,p in pairs(pings) do
+        if now-p.at>LATE then pings[key]=nil
+        elseif now-p.at>SILENCE and not p.probe and not p.quiet then p.quiet=true;seen(key,true) end
+    end
+    if now<nextPing or S.sending or not addFilter or not C_ChatInfo.SendAddonMessage then return end
+    local list=S.watched and S.watched() or {}
+    if not list[1] or C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end
+    if not works then
+        if now>=nextTry then
+            nextTry=now+60
+            local nobody=S.noRealms() and "Thriftyzq Nobodyzq" or "Thriftyzqno"
+            ping(S.playerKey(nobody),nobody,true)
+        end
+        return
+    end
+    for _,t in ipairs(list) do
+        -- A whisper on its way tells the same, and its answer must be shown.
+        if not t.pendingAt and now-(asked[t.key] or -EVERY)>=EVERY then
+            asked[t.key],nextPing=now,now+.3
+            return ping(t.key,t.seller)
+        end
     end
 end)
 
@@ -197,18 +307,18 @@ S.on("CHAT_MSG_WHISPER_INFORM",function(text,player)
     if not text or not player then return end
     local t=S.thread(player)
     if not t then return end
+    seen(t.key,true)
     add(t,text,true)
     -- Confirmations arrive in order. Prefer the exact text, else the oldest one waiting.
     local at
     for i,o in ipairs(t.outbox or {}) do if o.text==text then at=i;break end end
     if not at then for i,o in ipairs(t.outbox or {}) do if not o.failed then at=i;break end end end
     if at then
-        -- Only what WoW delivered counts, and nothing typed in the normal chat.
+        -- WoW confirms only what it delivered, so the seller is online. Whispers typed in the normal chat do not count.
         local id=table.remove(t.outbox,at).id or t.id
         if id then remember(id,t.key,S.now(),id==t.id and t.offer or nil) end
     end
     if not t.outbox or not t.outbox[1] then t.pendingAt=nil end
-    t.notice=nil
     if t.state=="sending" or t.state=="offline" then t.state="sent" end
     S.touch(t)
 end)
@@ -219,8 +329,10 @@ S.on("CHAT_MSG_WHISPER",function(text,player)
     if not text or not player then return end
     local t=S.thread(player)
     if not t then return end
+    seen(t.key,true)
     add(t,text)
-    local intent,price=S.readReply(text,t.offer)
+    local intent,price,flag=S.readReply(text,t.offer)
+    if t.id and t.state~="agreed" and not S.isBought(t) then answered(t.id,t.key,intent,flag,t.state=="sent") end
     -- A follow-up like "thanks" should not erase a price or a yes that still needs an answer.
     if intent or t.state~="replied" then t.intent,t.counter=intent,price end
     if intent=="stop" then
@@ -236,22 +348,21 @@ S.on("CHAT_MSG_WHISPER",function(text,player)
     S.touch(t)
 end)
 
-local function systemPattern(text)
-    if not text then return end
-    return "^"..text:gsub("([%^%$%(%)%.%[%]%*%+%-%?])","%%%1"):gsub("%%s","(.+)").."$"
-end
-local notFound,ignored=systemPattern(ERR_CHAT_PLAYER_NOT_FOUND_S),systemPattern(CHAT_IGNORED)
-S.on("CHAT_MSG_SYSTEM",function(text)
+S.on("CHAT_MSG_SYSTEM",function(text,...)
     text=S.plain(text)
-    if not text then return end
+    if not text or isAnswer(text,(select(10,...))) then return end
     local name=notFound and text:match(notFound)
     local t=name and S.thread(name)
     if t and t.pendingAt then
         t.pendingAt=nil
+        seen(t.key,false)
+        for _,o in ipairs(t.outbox or {}) do
+            local id=o.id or t.id
+            if not o.failed and id then remember(id,t.key,S.now(),id==t.id and t.offer or nil,true) end
+        end
         settle(t,"Not delivered, offline")
         -- Nothing was delivered, so the seller can be tried again later.
         if t.state=="sending" then t.state="offline";S.db.contacts[t.key]=nil end
-        t.notice="Offline. The last message was not delivered."
         S.refresh()
         return
     end
@@ -277,10 +388,10 @@ local function finishLookup()
 end
 -- Returns the last known place: area (nil when not found) and at. The second value is true during a lookup.
 function S.place(t) return places[t.key],looking~=nil and looking.key==t.key end
--- Call only from a click or key press. Without force, a place from the last minute is good enough.
+-- Call only from a click or key press. Without force, a place from the last seconds is good enough.
 function S.locate(t,force)
     local known=places[t.key]
-    if looking or GetTime()-lastWho<WHO_GAP or not force and known and S.now()-known.at<60 then return false end
+    if looking or GetTime()-lastWho<WHO_GAP or not force and (S.online(t)==false or known and S.now()-known.at<EVERY) then return false end
     if not (C_FriendList and C_FriendList.SendWho and C_FriendList.SetWhoToUi) then return false end
     muted={}
     for _,f in ipairs({GetFramesRegisteredForEvent("WHO_LIST_UPDATE")}) do
@@ -306,7 +417,7 @@ whoFrame:SetScript("OnEvent",function()
     for i=1,S.plain((C_FriendList.GetNumWhoResults())) or 0 do
         local info=C_FriendList.GetWhoInfo(i)
         local name=info and S.plain(info.fullName)
-        if name and S.playerKey(name)==looking.key then place.area=S.plain(info.area);break end
+        if name and S.playerKey(name)==looking.key then place.area=S.plain(info.area);seen(looking.key,true);break end
     end
     places[looking.key]=place
     -- The other frames come back on the next tick, after this event has passed them by.
@@ -363,9 +474,8 @@ function S.followUps(t)
     }
 end
 
--- The one action that most likely comes next: label, function, explanation.
+-- What to do with a yes or a price: label, function, explanation. Nil for anything else.
 function S.suggest(t)
-    if t.state=="agreed" then return nil,nil,"Agreed at "..S.money(t.offer)..". Check the mailbox for a COD, or invite and trade." end
     if t.state~="replied" then return end
     local max=S.nice(t.max)
     if t.intent=="yes" then
@@ -381,11 +491,5 @@ function S.suggest(t)
                 "They want "..S.money(t.counter)..", above your limit ("..(gain>=0 and "profit only " or "a loss of ")..S.money(math.abs(gain)).."). Your limit is "..S.money(max).."."
         end
         return "No thanks",function() return S.close(t) end,"They want "..S.money(t.counter)..", above your limit of "..S.money(t.max).."."
-    elseif t.intent=="no" then
-        if t.offer<max then
-            return "Counter "..S.money(max),function() return S.counter(t,max) end,"They declined. You can still go up to "..S.money(max).."."
-        end
-        return "Thanks anyway",function() return S.close(t) end,"They declined, and you are already at your limit."
     end
-    return nil,nil,"Read their message and reply below."
 end

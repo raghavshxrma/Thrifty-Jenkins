@@ -156,7 +156,7 @@ function S.evaluate(item)
 end
 -- What Settings can show or hide: the original addon's categories, plus one for all it did not cover.
 S.kinds={
-    {"gearGreen","Fixed green gear"},{"gearRare","Rare gear"},{"gearEpic","Epic gear"},{"gearCrafted","Crafted gear"},
+    {"gearGreen","Fixed green gear"},{"gearRare","Rare gear"},{"gearEpic","Epic gear"},{"gearCrafted","Crafted green gear","Needs Fixed green gear too. Rare and epic crafted gear has its own boxes at the bottom."},
     {"weapon","Weapons"},{"armor","Armor"},{"shield","Shields"},{"jewelry","Rings & necklaces"},{"trinket","Trinkets"},
     {"recipes","Patterns & recipes"},{"plans","Smithing plans"},{"formulas","Formulas"},{"schematics","Schematics"},
     {"pets","Pets & mounts"},{"gearUnknown","Unknown source","Gear that is not in the item catalog. It may be crafted, so check material costs before buying."},
@@ -164,8 +164,10 @@ S.kinds={
 }
 -- Gear that is listed in full, whatever the limits and the kinds above say. Anything on the auction house can be bound on equip only.
 S.tiers={
-    {"boeMid","Mid tier BoE","Every rare (blue) weapon, shield, trinket and piece of armor or jewelry on the auction house."},
-    {"boeHigh","High tier BoE","Every epic (purple) weapon, shield, trinket and piece of armor or jewelry on the auction house."},
+    {"boeMid","Mid tier BoE","Every rare (blue) weapon, shield, trinket and piece of armor or jewelry on the auction house, except crafted ones."},
+    {"boeHigh","High tier BoE","Every epic (purple) weapon, shield, trinket and piece of armor or jewelry on the auction house, except crafted ones."},
+    {"craftMid","Craftable mid tier BoE","Include every rare (blue) piece of gear that a profession can make. Unchecked, none of them show up in Deals or Favorites, not even good deals."},
+    {"craftHigh","Craftable high tier BoE","Include every epic (purple) piece of gear that a profession can make. Unchecked, none of them show up in Deals or Favorites, not even good deals."},
 }
 -- The gear entries are settings. The others are on unless S.db.skipKinds holds them.
 function S.kindOn(key)
@@ -200,9 +202,10 @@ function S.kind(item)
 end
 -- Catalog codes are type/quality, random suffix, crafted: "armor/gr-".
 local gear={weapon=true,armor=true,shield=true,jewelry=true,trinket=true}
-local crafted={}
-for _,r in ipairs({{273884,273951},{276538,276541},{279246,279257},{279259,279270},{279273,279273},{275607,275609}}) do
-    for id=r[1],r[2] do crafted[id]=true end
+local craftedId={}
+for _,r in ipairs({{273884,273951},{276538,276541},{279246,279257},{279259,279270},{279273,279273},{275604,275627},
+    {210781,210781},{250598,250601},{250615,250615},{250617,250618},{252483,252486},{252561,252561},{252603,252606},{254021,254021}}) do
+    for id=r[1],r[2] do craftedId[id]=true end
 end
 local foreverCode={[278991]="weapon/e--",[279513]="weapon/e--",[275607]="armor/b-c",[275608]="armor/b-c",[275609]="armor/b-c"}
 local qualityKey={g="gearGreen",b="gearRare",e="gearEpic",[2]="gearGreen",[3]="gearRare",[4]="gearEpic"}
@@ -210,15 +213,30 @@ local function suffixed(name)
     name=name:lower()
     return name:find(" of the [a-z]+$") or name:find(" of [a-z]+ resistance$") or name:find(" of [a-z]+ wrath$")
 end
+-- An item is also crafted if the recipe for it is on the auction house: "Plans: Dawn Armor". That covers gear newer than the lists.
+local recipeFor,recipesOf
+function S.crafted(item)
+    local code=foreverCode[item.id] or S.watchCatalog[item.id]
+    if craftedId[item.id] or code and code:sub(-1)=="c" then return true end
+    if recipesOf~=S.items then
+        recipeFor,recipesOf={},S.items
+        for _,x in pairs(S.items) do
+            local prefix,made=x.name:match("^(%a+): (.+)$")
+            if byPrefix[prefix] then recipeFor[made]=true end
+        end
+    end
+    return recipeFor[item.name] or false
+end
 function S.kindShown(item)
+    if S.craftHidden(item) then return false end
     local kind=S.kind(item)
     if not S.kindOn(kind) then return false end
     if not gear[kind] then return true end
     local code=foreverCode[item.id] or S.watchCatalog[item.id]
-    local quality,roll,made
-    if code then quality,roll,made=code:match("/(.)(.)(.)$") else quality=item.quality end
-    if made=="c" or crafted[item.id] then
-        if not S.set.gearCrafted then return false end
+    local quality,roll
+    if code then quality,roll=code:match("/(.)(.).$") else quality=item.quality end
+    if S.crafted(item) then
+        if not S.set.gearCrafted and not S.tier(item) then return false end
     elseif not code and not S.set.gearUnknown then return false end
     local key=qualityKey[quality]
     -- Random suffixes share one price, and so may any green gear the catalog does not know.
@@ -226,6 +244,7 @@ function S.kindShown(item)
     return key~=nil and S.set[key]
 end
 local tierOf={[3]="boeMid",[4]="boeHigh",[5]="boeHigh"}
+local craftOf={boeMid="craftMid",boeHigh="craftHigh"}
 local codeQuality={b=3,e=4}
 -- The entry of S.tiers an item belongs to, or nil.
 function S.tier(item)
@@ -236,10 +255,16 @@ function S.tier(item)
         local code=foreverCode[item.id] or S.watchCatalog[item.id]
         quality=select(3,S.itemInfo(item.id)) or code and codeQuality[code:match("/(.)")] or quality
     end
-    return tierOf[quality]
+    local tier=tierOf[quality]
+    return tier and S.crafted(item) and craftOf[tier] or tier
+end
+-- Rare and epic crafted gear is left out everywhere, also as a deal or a favorite, unless its tier is on.
+function S.craftHidden(item)
+    local tier=S.tier(item)
+    return (tier=="craftMid" or tier=="craftHigh") and not S.set[tier]
 end
 local function tierOn(item)
-    if not S.set.boeMid and not S.set.boeHigh then return false end
+    if not (S.set.boeMid or S.set.boeHigh or S.set.craftMid or S.set.craftHigh) then return false end
     local tier=S.tier(item)
     return tier~=nil and S.set[tier]
 end
@@ -324,13 +349,20 @@ function S.toggleFavorite(item)
     S.db.favorites[item.id]=not S.isFavorite(item.id) and {name=item.name,quality=item.quality} or nil
     S.refresh()
 end
--- Every favorite, whatever the limits.
+-- The items of all favorites, and how many more are left out as crafted gear.
+function S.favoriteItems()
+    local items,left={},0
+    for id,f in pairs(S.db.favorites) do
+        local item=S.items[id] or {id=id,name=f.name,quality=f.quality,listed=0,sold=0}
+        if S.craftHidden(item) then left=left+1 else items[#items+1]=item end
+    end
+    return items,left
+end
+-- Every favorite but those, whatever the limits.
 function S.favorites()
     local list,age={},S.snapshotAge()
     if not age or age>DAY then return list end
-    for id,f in pairs(S.db.favorites) do
-        list[#list+1]=S.row(S.items[id] or {id=id,name=f.name,quality=f.quality,listed=0,sold=0})
-    end
+    for _,item in ipairs(S.favoriteItems()) do list[#list+1]=S.row(item) end
     table.sort(list,better)
     return list
 end
