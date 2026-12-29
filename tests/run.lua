@@ -1520,7 +1520,31 @@ do
     press(tab);click("Favorites (2)")
     check("favorites ignore the limits",S.dealsView=="Favorites" and tab.text=="Favorites" and visible("All deals")==nil and #S.shownDeals()==2 and shownRow(953)~=nil and visible("2 favorites")~=nil)
     check("checks do not carry over",next(S.checked)==nil)
-    S.checkAll(true);check("only favorites that are deals are checked",#S.checkedItems()==1 and S.checked[100]);S.checkAll(false)
+    check("every favorite has a checkbox",shownRow(953).check:IsShown() and shownRow(100).check:IsShown())
+    S.checkAll(true);step(.2);check("and all of them can be checked",#S.checkedItems()==2 and visible("Whisper checked items (2)")~=nil);S.checkAll(false)
+    -- Whispering favorites ignores the limits and the budget, but never loses money.
+    do
+        local results,money=C_AuctionHouse.GetBrowseResults,gold
+        C_AuctionHouse.GetBrowseResults=function() local id=100;for i,name in pairs(names) do if name==browse.last then id=i end end return {{itemKey={itemID=id,itemLevel=0,itemSuffix=0}}} end
+        for id,name in pairs({[951]="Slow Blue Boots",[952]="Huge Epic Boots",[953]="Losing Epic Boots",[954]="Unsold Blue Boots"}) do
+            names[id]=name;books[id]={listing(id,id,S.items[id].ask,"Seller"..id)}
+            if not S.isFavorite(id) then S.toggleFavorite(S.items[id]) end
+        end
+        S.live,S.db.contacts={},{};S.rerank();S.checkAll(true);S.checkItem(100);step(.2)
+        check("limits do not matter for favorites",#S.checkedItems()==4 and row(951).why~=nil and row(952).why~=nil)
+        local n,offer=#chat,row(952).offer
+        click("Whisper checked items (4)");for _=1,200 do step(.2);deliver() end
+        local to={};for i=n+1,#chat do to[chat[i].to]=chat[i].text end
+        check("slow and over budget favorites are whispered",#chat==n+2 and to.Seller951~=nil and to.Seller952~=nil and to.Seller952:find(S.money(offer),1,true)~=nil and offer>gold,#chat-n)
+        check("a loss or a missing offer is skipped",to.Seller953==nil and to.Seller954==nil and not S.bulk and S.bulkNote:find("Skipped 2",1,true)~=nil,S.bulkNote)
+        -- A price typed for the open item counts, also without a known resale value.
+        S.db.contacts={};S.findSellers(S.items[954],nil);for _=1,20 do step(.2);deliver() end;S.setOffer(300000)
+        S.checkItem(954);step(.2);n=#chat;click("Whisper checked items (1)");for _=1,60 do step(.2);deliver() end
+        check("a typed price is used",#chat==n+1 and chat[#chat].to=="Seller954" and chat[#chat].text:find("30g",1,true)~=nil,#chat-n)
+        for id=951,954 do names[id]=nil;if id~=953 then S.toggleFavorite(S.items[id]) end end
+        C_AuctionHouse.GetBrowseResults,gold=results,money
+        S.live,S.db.contacts,S.offer={},{},nil;S.checked={};S.rerank();step(.2)
+    end
     click("Chats");press(tab);check("the tab returns to favorites",visible("2 favorites")~=nil and visible("All deals")==nil)
     S.items[953],S.live=nil,{};S.refresh();step(.2)
     check("a favorite nobody sells stays",row(953) and row(953).ask==nil and visible("Losing Epic Boots")~=nil and row(953).why=="Not in the latest prices")

@@ -31,7 +31,8 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   ring and necklace, also when it is over budget, sells slowly, makes no profit or its type is off. Those that are not a deal come after the deals
   with a gray offer and no checkbox, so **Whisper checked items** never includes them. Click one to see its sellers and why it is not a deal.
 - Click the star in front of an item to add it to your favorites. The arrow on the **Deals** tab switches between all deals and **Favorites**, which
-  shows every starred item whatever your limits. Favorites are shared by all your characters on the account.
+  shows every starred item whatever your limits. All of them can be checked, and **Whisper checked items** then ignores your limits and your gold too.
+  It only skips favorites without an offer and those that would lose money. Favorites are shared by all your characters on the account.
 - Click a column title to sort. Click again to reverse, and a third time for the usual order.
 - 3D low, 7D low and 7D avg use the lowest ask of each hour. Gray means the service does not know that many days yet.
 - **Your sales** in Deals is how many of that item this character has sold and the average profit on each, from History.

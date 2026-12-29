@@ -341,6 +341,8 @@ function S.setDealsView(view)
     if view~=S.dealsView and not S.bulk then S.checked={} end
     S.dealsView=view
 end
+-- Among all deals, rows that are not a deal cannot be checked. Favorites were picked by hand, so all of them can.
+function S.canCheck(c) return not c.why or S.dealsView=="Favorites" end
 function S.shownDeals() return S.dealsView=="Favorites" and S.favorites() or S.candidates() end
 -- "12 deals shown. Hidden: 300 below your minimums, 9 over budget"
 function S.hiddenText()

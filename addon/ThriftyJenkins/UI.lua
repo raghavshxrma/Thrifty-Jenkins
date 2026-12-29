@@ -44,8 +44,8 @@ local function buildDeals(p)
         end,
         function(c) S.findSellers(c.item,c.offer) end,
         function(c) return c.id,c.item.name end,
-        {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,open=function(c) return not c.why end,
-            locked=function() return S.bulk~=nil end,tip="Every deal in the list, also those you have to scroll to."})
+        {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,open=S.canCheck,
+            locked=function() return S.bulk~=nil end,tip="Every item with a checkbox, also those you have to scroll to."})
     openMarket=S.buildMarketPage(p,TOP)
     local none=U.empty(deals.card,170,-90,600)
 
@@ -116,7 +116,9 @@ local function buildDeals(p)
     end,"ghost")
     bulk:SetScript("OnClick",U.guarded(amount,function() if S.bulk then S.stopBulk("Stopped.") else S.whisperChecked() end end))
     hint(bulk,"Whisper the sellers of every checked item",function()
-        return {"Finds the sellers of each item and whispers them, best deals first. Prices are checked live: an item that is no longer a good deal is skipped, and nobody is offered more than Your offer shows now.",
+        return {"Finds the sellers of each item and whispers them, best deals first. Prices are checked live: "
+            ..(S.dealsView=="Favorites" and "a favorite is whispered whatever your limits and gold, but skipped if the offer would lose money or there is no offer" or "an item that is no longer a good deal is skipped")
+            ..", and nobody is offered more than Your offer shows now.",
             "At most "..S.set.maxSellers.." sellers per item, sent 2 seconds apart. "..S.cooldownNote()}
     end)
     return function()
