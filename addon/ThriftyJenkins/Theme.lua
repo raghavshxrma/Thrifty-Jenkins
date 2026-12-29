@@ -3,9 +3,10 @@
 local _,S=...
 
 -- bg window, side header and lists, panel cards, raised buttons, input boxes.
--- price, sold and listed are the three lines of the graph.
-local DARK={price="e4ae46",sold="62c6b1",listed="bdcbbd"}
-local LIGHT={price="8f5200",sold="0b6a58",listed="55605a"}
+-- ask, sale and listed are the marks of the graph; the first two are told apart with any kind of color vision.
+-- price and sold are the same two as text.
+local DARK={ask="d18b1c",sale="0fa39a",price="e4ae46",sold="62c6b1",listed="bdcbbd"}
+local LIGHT={ask="a85a00",sale="008069",price="8f5200",sold="0b6a58",listed="55605a"}
 S.themes={
     {key="ledger",name="Ledger",bg="12110e",side="191713",panel="1e1b17",raised="2d2922",input="0c0b09",line="40392d",
         text="f2ecde",muted="ada38f",accent="e0b04a",good="74d08c",bad="ff8274",warn="ff9f4a"},

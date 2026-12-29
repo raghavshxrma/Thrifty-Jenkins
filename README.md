@@ -21,7 +21,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
 | Sell | Bought items are priced against live listings, which are shown below the item. Type your own price in gold, silver and copper if you like. Click **List** once per item. |
-| History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. |
+| History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. **Sales by item** adds them up: copies sold, average profit on each and total profit. |
 | Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
@@ -43,13 +43,20 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   It only skips favorites without an offer and those that would lose money. Favorites are shared by all your characters on the account.
 - Click a column title to sort. Click again to reverse, and a third time for the usual order.
 - 3D low, 7D low and 7D avg use the lowest ask of each hour. Gray means the service does not know that many days yet.
-- **Your sales** in Deals is how many of that item this character has sold and the average profit on each, from History.
+- Type in **Search items** above the list to find an item in Deals or Favorites by its name. Every word has to match, in any order. Escape or the
+  **x** clears it. Items stay checked while you search for the next one, and **Whisper checked items** whispers all of them, also those the
+  search hides. **Scan** and the checkbox in the title row only cover the items the search found.
 - Deals whose price is falling (last 2 days against the days before) rank lower the steeper the drop. From 10% down, 7D avg is red.
-- Hover over an item in any list for the original addon's 7 day graph: hourly sale price, units sold and units listed. It opens to the left
-  of the window, or away from the row under your cursor when there is no room beside the window. An item whose
+- Hover over an item in any list for its last 7 days. At the top is the lowest ask now, compared with its 7 day average, then what it sold for, its
+  lowest price, sales a day and how many are listed. Below, three charts share one time axis: the lowest ask of every hour as a line with a dot for
+  each sale price, the units sold, and the units listed. The bottom line has the last sale and the profit at the ask and at your offer. Sales are
+  estimates. Dots of items that sell a lot are averages of 3 hours, and the highest few prices may be cut off at the top.
+- At the auction house, resting on an item in a list for a moment also checks its lowest ask right then, and updates its row. The hours in the
+  charts come with the downloaded prices, so they change after **Reload prices**. Stackable items and items with random suffixes are not checked.
+- The graph opens to the left of the window, or away from the row under your cursor when there is no room beside the window. An item whose
   history the service has not downloaded yet shows its lowest asks of the last 24 hours instead. At the auction house
   it also appears beside item tooltips, bags included. It can be turned off in Settings.
-- **Market** at the end of a deal opens its market snapshot, like in the original addon: the 7 day graph, every listed price with its units,
+- **Market** at the end of a deal opens its market snapshot, like in the original addon: the same graph, every listed price with its units,
   and the estimated sales of the week. Hover over a sales bar for the prices of that hour. Listings and separate sale prices come from the
   item's own page, which the service downloads for the busiest deals first and again after 6 hours. Until then the page shows the two lowest
   asks and hourly averages.

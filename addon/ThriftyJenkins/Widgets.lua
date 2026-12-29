@@ -128,6 +128,21 @@ local function edit(parent,x,y,w,enter)
     e.commit=function() enter(e);e:ClearFocus();S.refresh() end
     return e
 end
+-- A box that filters a list while typing. typed(str) gets the text in lower case. Escape or the x empties it.
+local function search(parent,x,y,w,about,typed)
+    local e=edit(parent,x,y,w,function() end)
+    e:SetTextInsets(7,24,0,0)
+    local faint=text(e,8,-7,w-32,about,"faint")
+    local clear=button(e,w-22,-2,20,"x",function() e:SetText("");e:ClearFocus() end,"ghost",20)
+    clear:Hide()
+    e:SetScript("OnTextChanged",function(self)
+        local str=self:GetText()
+        faint:SetShown(str=="");clear:SetShown(str~="")
+        typed(str:lower())
+    end)
+    e:SetScript("OnEscapePressed",function(self) self:SetText("");self:ClearFocus() end)
+    return e
+end
 -- Money buttons never act on a price the button did not show. If a price was typed
 -- without pressing Enter, the first click only applies it.
 local function guarded(box,fn)
@@ -451,6 +466,6 @@ local function empty(parent,x,y,w)
 end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
-S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,segments=segments,edit=edit,search=search,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

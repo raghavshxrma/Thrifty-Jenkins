@@ -10,6 +10,7 @@ foreach ($line in [IO.File]::ReadAllLines($Layout)) {
     $g.ResetClip()
     if ($p[9]) {$c=$p[9].Split(',');$g.SetClip((New-Object Drawing.RectangleF $c[0],$c[1],$c[2],$c[3]))}
     if ($p[0] -eq 'rect') {$g.FillRectangle((New-Object Drawing.SolidBrush (C $p[5] $p[6] $p[7] $p[8])),$x,$y,$w,$h);continue}
+    if ($p[0] -eq 'dot') {$g.SmoothingMode='AntiAlias';$g.FillEllipse((New-Object Drawing.SolidBrush (C $p[5] $p[6] $p[7] $p[8])),$x,$y,$w,$h);$g.SmoothingMode='Default';continue}
     if ($p[0] -eq 'line') {$g.SmoothingMode='AntiAlias';$g.DrawLine((New-Object Drawing.Pen (C $p[5] $p[6] $p[7] $p[8]),2),$x,$y,$w,$h);continue}
     $size=if ($p[12] -eq 'L') {16} elseif ($p[12] -eq 'S') {10} else {12}
     $font=New-Object Drawing.Font 'Arial',$size,([Drawing.FontStyle]::Regular),([Drawing.GraphicsUnit]::Pixel)

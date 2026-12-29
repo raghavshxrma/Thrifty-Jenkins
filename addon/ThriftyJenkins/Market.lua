@@ -311,6 +311,17 @@ end
 -- Ranking reads thousands of rows, so it is reused until something changes.
 local ranked,rankedAt
 function S.rerank() ranked=nil;S.refresh() end
+-- New numbers for one row, in its old place: a row must not move away from the cursor.
+function S.redoRow(id)
+    for _,c in ipairs(ranked or {}) do
+        if c.id==id then
+            local new=S.row(c.item)
+            for k in pairs(c) do c[k]=nil end
+            for k,v in pairs(new) do c[k]=v end
+        end
+    end
+    S.refresh()
+end
 function S.candidates()
     if ranked and GetTime()-rankedAt<30 then return ranked end
     local list={}
@@ -376,7 +387,23 @@ function S.setDealsView(view)
 end
 -- Among all deals, rows that are not a deal cannot be checked. Favorites were picked by hand, so all of them can.
 function S.canCheck(c) return not c.why or S.dealsView=="Favorites" end
-function S.shownDeals() return S.dealsView=="Favorites" and S.favorites() or S.candidates() end
+function S.allDeals() return S.dealsView=="Favorites" and S.favorites() or S.candidates() end
+-- The search above the list. Every word has to be in the name of the item, in any order. It stays when you switch the view.
+S.dealsQuery=""
+function S.searchDeals(str) S.dealsQuery=str;S.refresh() end
+function S.shownDeals()
+    local words={}
+    for word in S.dealsQuery:gmatch("%S+") do words[#words+1]=word end
+    if #words==0 then return S.allDeals() end
+    local list={}
+    for _,c in ipairs(S.allDeals()) do
+        local name=(S.itemName(c.id,c.item.name).."\n"..(c.item.name or "")):lower()
+        local all=true
+        for _,word in ipairs(words) do if not name:find(word,1,true) then all=false;break end end
+        if all then list[#list+1]=c end
+    end
+    return list
+end
 -- "12 deals shown.", "Hidden: 300 below your minimums, 9 over budget."
 function S.hiddenLines()
     local n,others,parts=0,0,{}

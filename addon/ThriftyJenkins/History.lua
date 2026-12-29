@@ -145,32 +145,37 @@ S.on("MAIL_INBOX_UPDATE",function()
     if sales>0 then S.print(sales..(sales==1 and " sale" or " sales").." added to History. Profit on flips: "..S.money(earned)..".") end
 end)
 
--- Your own record with one item ----------------------------------------------
-local records,recordsFor
--- Copies this character sold, and the average profit on those with a known purchase, or nil.
--- Sales without a purchase have no item id, only the name from the mail.
-function S.record(id,name)
-    local log=S.log()
-    if not records or recordsFor~=version or records.log~=log then
-        records,recordsFor={log=log},version
-        for _,e in ipairs(log) do
-            if e.kind=="sold" then
-                local key=e.id or e.name
-                local r=records[key] or {sold=0,known=0,gain=0}
-                records[key]=r
-                r.sold=r.sold+e.qty
-                local gain=S.gain(e)
-                if gain then r.known,r.gain=r.known+e.qty,r.gain+gain end
-            end
-        end
-    end
-    local a,b=records[id],records[S.itemName(id,name)]
-    local known=a and a.known or 0
-    return (a and a.sold or 0)+(b and b.sold or 0),known>0 and math.floor(a.gain/known+.5) or nil
-end
-
 -- Totals --------------------------------------------------------------------
 S.DAYS=14
+-- What you sold, one entry per item, most profit first. earned counts every copy, paid and gain only those with a known purchase.
+local function byItem(rows)
+    local list,entries,ids={},{},{}
+    -- Sales without a purchase have no item id, only the name from the mail.
+    for _,e in ipairs(rows) do if e.id and not ids[e.id] then ids[e.id]=true;ids[S.itemName(e.id,e.name)]=e.id end end
+    for _,e in ipairs(rows) do
+        if e.kind=="sold" then
+            local id=e.id or ids[e.name]
+            local t=entries[id or e.name]
+            if not t then
+                t={id=id,name=e.name,sold=0,known=0,earned=0,paid=0,gain=0,held=0,last=e.at}
+                entries[id or e.name]=t;list[#list+1]=t
+            end
+            t.sold,t.earned,t.last=t.sold+e.qty,t.earned+e.net,math.max(t.last,e.at)
+            local gain=S.gain(e)
+            if gain then t.known,t.paid,t.gain,t.held=t.known+e.qty,t.paid+e.cost,t.gain+gain,t.held+math.max(0,e.at-e.bought)*e.qty end
+        end
+    end
+    for _,t in ipairs(list) do
+        t.received=math.floor(t.earned/t.sold+.5)
+        if t.known>0 then t.cost,t.average,t.wait=math.floor(t.paid/t.known+.5),math.floor(t.gain/t.known+.5),t.held/t.known else t.gain=nil end
+    end
+    table.sort(list,function(a,b)
+        if a.gain~=b.gain then return b.gain==nil or a.gain~=nil and a.gain>b.gain end
+        if a.sold~=b.sold then return a.sold>b.sold end
+        return a.name<b.name
+    end)
+    return list
+end
 local cache
 -- all: every character on this account instead of only this one.
 function S.history(all)
@@ -219,6 +224,7 @@ function S.history(all)
     for _,t in pairs(items) do
         if t.gain>0 and (not h.top or t.gain>h.top.gain or t.gain==h.top.gain and t.id<h.top.id) then h.top=t end
     end
+    h.items=byItem(h.rows)
     for who,lots in pairs(S.db.lots) do
         if all or who==S.me then
             for _,l in ipairs(lots) do

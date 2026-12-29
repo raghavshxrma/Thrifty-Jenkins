@@ -230,6 +230,37 @@ local function levels(id)
     if class==2 or class==4 then return level,0 end
     return 0,level
 end
+-- The price of one item for its graph. Unlike the scan this asks for the item itself, which leaves the results of your own
+-- search in the auction house alone. Returns false when it has to be tried again in a moment.
+local FRESH,triedAt=10,{}
+function S.checkPrice(id)
+    if not S.atAH then return true end
+    if S.scan or S.bulk or S.sending or S.searching() then return false end
+    local live,now=S.live[id],GetTime()
+    if live and S.now()-live.at<FRESH or triedAt[id] and now-triedAt[id]<FRESH then return true end
+    if S.mixed(S.items[id] or {id=id,name=S.itemInfo(id) or ""}) then return true end
+    local level,other=levels(id)
+    local function itemKey(l) return {itemID=id,itemLevel=l,itemSuffix=0,battlePetSpeciesID=0} end
+    -- Not loaded yet. Asking for it loads it.
+    local info=C_AuctionHouse.GetItemKeyInfo(itemKey(level))
+    if not info then return false end
+    if S.plain(info.isCommodity) then return true end
+    triedAt[id],S.checking=now,id
+    local prices=S.live
+    local function read(r)
+        if r and not r.first and other~=level then
+            level=other
+            return S.searchKey(itemKey(other),read)
+        end
+        S.checking=nil
+        if r and r.first and S.live==prices then
+            prices[id]={first=r.first,second=r.second,at=S.now()}
+            S.redoRow(id)
+        end
+    end
+    S.searchKey(itemKey(level),read)
+    return true
+end
 function S.startScan()
     if S.scan or S.bulk or S.sending or not S.atAH then return end
     local todo={}
@@ -247,7 +278,7 @@ function S.stopScan(reason)
     if not s then return end
     S.scan=nil
     S.scanNote={at=S.now(),untilAt=GetTime()+NOTE,text=(reason and reason.." " or "").."Updated "..s.found.." of "..s.total.." lowest asks."
-        ..(s.missing>0 and " Not found, so unchanged: "..s.missing.."." or "")}
+        ..(s.missing>0 and " "..s.missing.." not found." or "")}
     -- Sorted again only now, so that rows do not move under the cursor during the scan.
     S.rerank()
 end
@@ -294,9 +325,10 @@ end)
 
 -- Checked items, whispered one item after another ------------------------------
 -- Items that dropped off the list or can no longer be checked do not count. Best deals first, because a seller gets only one offer.
+-- Checked items stay checked while you search for the next one, so those the search leaves out count too.
 function S.checkedItems()
     local list={}
-    for _,c in ipairs(S.shownDeals()) do if S.checked[c.id] and S.canCheck(c) then list[#list+1]=c end end
+    for _,c in ipairs(S.allDeals()) do if S.checked[c.id] and S.canCheck(c) then list[#list+1]=c end end
     return list
 end
 function S.checkItem(id)
@@ -305,8 +337,9 @@ function S.checkItem(id)
 end
 function S.checkAll(on)
     if not S.bulk then
-        S.checked={}
-        if on then for _,c in ipairs(S.shownDeals()) do if S.canCheck(c) then S.checked[c.id]=true end end end
+        -- With a search only the items it found change.
+        if S.dealsQuery=="" then S.checked={} end
+        for _,c in ipairs(S.shownDeals()) do S.checked[c.id]=on and S.canCheck(c) or nil end
     end
     S.refresh()
 end

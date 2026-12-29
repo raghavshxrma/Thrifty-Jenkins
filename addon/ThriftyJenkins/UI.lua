@@ -8,7 +8,7 @@ local win,pages,tab
 
 -- Deals ---------------------------------------------------------------------
 local function buildDeals(p)
-    local openMarket,view
+    local openMarket,view,searched
     local function adjust() S.show("Settings","Deal limits") end
     -- Above the list: what is in it, and what to do with the checked rows.
     local info=U.help(p,14,-11,"What this list shows",function()
@@ -23,46 +23,44 @@ local function buildDeals(p)
         if note then lines[#lines+1]="Last scan "..S.waitText(math.max(60,S.now()-note.at)).." ago: "..note.text end
         return lines
     end)
-    local scanned=text(p,40,-14,468,"","muted")
-    local scan=button(p,W-440,-8,88,"Scan",function() if S.scan then S.stopScan("Stopped.") else S.startScan() end end)
+    local search=U.search(p,40,-8,190,"Search items",S.searchDeals)
+    local scanned=text(p,240,-14,312,"","muted")
+    local scan=button(p,W-398,-8,76,"Scan",function() if S.scan then S.stopScan("Stopped.") else S.startScan() end end)
     hint(scan,"Scan the lowest asks",function()
         return {"Updates Lowest ask for every item in this list with what the auction house shows now. It looks up 100 items at a time and does not load their sellers.",
             S.atAH and "Your offer and Profit change with it, so an item can stop being a deal." or "Open the auction house first."}
     end)
-    local bulk=button(p,W-344,-8,214,"Whisper checked items")
+    local bulk=button(p,W-316,-8,186,"Whisper checked items")
     local limits=button(p,W-124,-8,114,"Adjust limits",adjust)
     hint(limits,"Adjust limits",function() return {"What counts as a good deal, and which item types to show."} end)
 
     local deals=U.list(p,10,-40,268,{
         {"",24},
         {"",22,star={on=function(c) return S.isFavorite(c.id) end,toggle=function(c) S.toggleFavorite(c.item) end}},
-        {"Item",152,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
-        {"Lowest ask",70,function(c) return c.ask end,right=true},
-        {"3D low",58,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
-        {"7D low",58,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
-        {"7D avg",58,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
-        {"Resells for",70,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
-        {"Your offer",68,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
-        {"Profit",66,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut.",right=true},
+        {"Item",200,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
+        {"Lowest ask",76,function(c) return c.ask end,right=true},
+        {"3D low",62,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
+        {"7D low",62,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
+        {"7D avg",62,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
+        {"Resells for",74,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
+        {"Your offer",72,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
+        {"Profit",70,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut.",right=true},
         {"ROI",42,function(c) return c.roi end,"Profit compared to what you pay.",right=true},
         {"Sold/day",60,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
         {"Listed",48,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
-        {"Your sales",78,function(c) return (select(2,S.record(c.id,c.item.name))) end,"How many you have sold on this character, and your average profit on each after the 5% cut. Copies without a recorded purchase are counted but have no profit. Sorts by average profit.",right=true},
         {"",52,nil,nil,{"Market",function(c) openMarket(c) end}}},
         function(c)
             -- Gray means the service has not collected that many days for this item yet.
             local function past(price,hours) return price and ((c.item.hours or 0)<hours and color("muted",S.money(price)) or S.money(price)) or "--" end
-            local sold,average=S.record(c.id,c.item.name)
             return "","",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),
                 S.money(c.ask),past(c.item.low3,71),past(c.item.low7,167),
                 c.falling and c.item.avg7 and color("bad",S.money(c.item.avg7)) or past(c.item.avg7,167),
-                S.money(c.resale),color(c.why and "muted" or "head",S.money(c.offer)),profit(c.profit),c.roi and math.floor(c.roi).."%" or "--",tostring(c.item.sold),tostring(c.item.listed),
-                sold>0 and sold.."x"..(average and "  "..profit(average) or "") or "--"
+                S.money(c.resale),color(c.why and "muted" or "head",S.money(c.offer)),profit(c.profit),c.roi and math.floor(c.roi).."%" or "--",tostring(c.item.sold),tostring(c.item.listed)
         end,
-        function(c) S.findSellers(c.item,c.offer) end,
+        function(c) search:ClearFocus();S.findSellers(c.item,c.offer) end,
         function(c) return c.id,c.item.name end,
         {on=function(c) return S.checked[c.id] end,toggle=function(c) S.checkItem(c.id) end,all=S.checkAll,open=S.canCheck,
-            locked=function() return S.bulk~=nil end,tip="Every item with a checkbox, also those you have to scroll to."})
+            locked=function() return S.bulk~=nil end,tip="Every item in this list with a checkbox, also those you have to scroll to."})
     openMarket=S.buildMarketPage(p,TOP)
     local none=U.empty(deals.card,170,-90,600)
 
@@ -134,26 +132,38 @@ local function buildDeals(p)
         if S.offer and not S.sending and not S.bulk then S.db.hidden[S.offer.id]=S.now();S.offer=nil;S.rerank() end
     end,"ghost")
     bulk:SetScript("OnClick",U.guarded(amount,function() if S.bulk then S.stopBulk("Stopped.") else S.whisperChecked() end end))
+    -- Checked items the search leaves out.
+    local function away()
+        if S.dealsQuery=="" or not next(S.checked) then return 0 end
+        local n=#S.checkedItems()
+        for _,c in ipairs(S.shownDeals()) do if S.checked[c.id] and S.canCheck(c) then n=n-1 end end
+        return n
+    end
     hint(bulk,"Whisper the sellers of every checked item",function()
+        local n=away()
         return {"Finds the sellers of each item and whispers them, best deals first. Prices are checked live: "
             ..(S.dealsView=="Favorites" and "a favorite is whispered whatever your limits and gold, but skipped if the offer would lose money or there is no offer" or "an item that is no longer a good deal is skipped")
             ..", and nobody is offered more than Your offer shows now.",
-            "At most "..S.set.maxSellers.." sellers per item, sent 2 seconds apart. "..S.cooldownNote()}
+            "At most "..S.set.maxSellers.." sellers per item, sent 2 seconds apart. "..S.cooldownNote(),
+            n>0 and "Includes "..n.." checked "..(n==1 and "item" or "items").." that your search is hiding." or nil}
     end)
     return function()
         local o,data,starred=S.offer,S.shownDeals(),S.dealsView=="Favorites"
-        if view~=S.dealsView then view,deals.offset=S.dealsView,0 end
+        if view~=S.dealsView or searched~=S.dealsQuery then view,searched,deals.offset=S.dealsView,S.dealsQuery,0 end
         deals.update(data,function(c) return o and c.id==o.id end)
         local age=S.snapshotAge()
         info:SetShown(age~=nil and age<=86400)
-        local running,note=S.scan,S.scanNote
-        scanned:SetText(running and "Checking lowest asks... "..running.found+running.missing.." of "..running.total or note and note.untilAt and note.text or "")
+        local running,note,unseen=S.scan,S.scanNote,away()
+        scanned:SetText(running and "Checking lowest asks... "..running.found+running.missing.." of "..running.total or note and note.untilAt and note.text
+            or unseen>0 and unseen.." more checked outside this search" or "")
         scan:SetText(running and "Stop" or "Scan")
         scan.style(running and "danger" or "normal")
         scan:SetEnabled(running~=nil or S.atAH and #data>0 and not S.bulk and not S.sending)
         if #data>0 then none.set()
         elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
         elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
+        elseif S.dealsQuery~="" and #S.allDeals()>0 then none.set("No "..(starred and "favorite" or "deal").." matches your search",
+            starred and "Only items you starred are searched here." or "Items that your limits hide are not searched.","Clear search",function() search:SetText("");search:ClearFocus() end)
         elseif starred and next(S.db.favorites) then none.set("Your favorites are all crafted gear","Turn on craftable mid or high tier BoE to see them here.","Open limits",adjust)
         elseif starred then none.set("No favorites yet","Click the star in front of an item in the deals list to keep it here.","See all deals",function() S.show("Deals","Deals") end)
         else none.set("Nothing matches your limits right now","Lower the minimums or turn on more item types.","Open limits",adjust) end

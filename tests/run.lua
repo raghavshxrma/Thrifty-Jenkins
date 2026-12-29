@@ -34,6 +34,9 @@ known.SetJustifyH=function(s,j) s.justify=j end
 known.SetWordWrap=function(s,v) s.wrap=v end
 known.SetBackdropColor=function(s,r,g,b,a) s.fill={r,g,b,a or 1} end
 known.SetColorTexture=known.SetBackdropColor
+-- Drawn in one color, halfway between the two.
+function CreateColor(r,g,b,a) return {r,g,b,a} end
+known.SetGradient=function(s,way,from,to) assert(way=="VERTICAL");s.fill={to[1],to[2],to[3],(from[4]+to[4])/2} end
 known.SetBackdropBorderColor=function(s,r,g,b,a) s.edge={r,g,b,a or 1} end
 known.SetTextColor=function(s,r,g,b) s.color={r,g,b} end
 known.SetVertexColor=known.SetTextColor
@@ -637,7 +640,7 @@ do
         local function line(kind,c,str,extra) out(table.concat({kind,x,y,w,h,c[1],c[2],c[3],c[4] or 1,clip and table.concat(clip,",") or "",f.justify or (f.kind=="Button" and "CENTER") or "LEFT",f.wrap and 1 or 0,extra or "",str or ""},"\t")) end
         if f.alpha==.4 and f.kind=="CheckButton" then line("rect",{.3,.3,.3}) end
         if f.edge and f.edge[4]>0 then line("rect",f.edge);local k=f:GetEffectiveScale();x,y,w,h=x+k,y+k,w-2*k,h-2*k end
-        if f.fill and f.layer~="HIGHLIGHT" then line("rect",f.fill) end
+        if f.fill and f.layer~="HIGHLIGHT" then line(f.round and "dot" or "rect",f.fill) end
         if f.texture and f.layer~="HIGHLIGHT" and f.layer~="CHECKED" then line("rect",tostring(f.texture):find("SortArrow") and {1,.8,.2} or {.45,.40,.55}) end
         if f.layer=="CHECKED" and f.parent.checked then line("text",f.color,"x","M") end
         if f.kind=="Button" and f.text~="" and not f.flat then line("rect",f.enabled and {.35,.06,.05} or {.2,.2,.2}) end
@@ -1377,16 +1380,21 @@ do
     local row
     for _,f in ipairs(frames) do if f.entry and f.entry.id==100 and f:IsVisible() and f.script.OnEnter then row=f;break end end
     row.script.OnEnter(row);step(.2)
-    check("row hover shows the graph",visible("Hourly est. sale price")~=nil and visible("7 days    •    12 est. sold in 4 intervals")~=nil)
+    check("row hover shows the graph",visible("Est. sold per hour")~=nil and visible("12 sold in 7 days, last at 110g")~=nil)
+    check("the graph tells the profit at both prices",visible("Profit at ask |cff74d08c+4g 50s|r   at offer |cff74d08c+19g 50s")~=nil)
     -- 3 units for 300g, 5 for 600g, 2 for 220g, 2 for 240g. Only the last 48 hours count: 1060g over 9.
-    check("sale average of 48 hours",visible("EST. SALE AVG · 48H")~=nil and visible("117g 77s")~=nil)
-    check("graph axis",visible("120g")~=nil and visible("100g")~=nil and visible("Listed 28|r\n|cff62c6b1Sold 5")~=nil)
-    check("newest sale is said",visible("US PVP ALLIANCE   •   Latest hour avg.: 120g each")~=nil)
-    local graph=visible("Hourly est. sale price").parent
+    check("sale average of 48 hours",visible("Avg sale (48h)")~=nil and visible("117g 77s")~=nil)
+    local graph=visible("Est. sold per hour").parent.parent
+    local function said(what) for _,f in ipairs(frames) do if f.parent==graph and f:IsVisible() and f.text==what then return f end end end
+    check("graph axis has round prices",said("90g") and said("100g") and said("110g") and said("120g") and visible("max 28")~=nil and visible("max 5")~=nil)
+    check("the price is compared with its week",visible("7% below")~=nil)
+    check("the graph says how old its price is",visible("Lowest ask, 1h ago")~=nil)
     check("graph has the original size",graph.w==532 and graph.h==344)
     local lines=0;for _,f in ipairs(frames) do if f.kind=="Line" and f:IsVisible() then lines=lines+1 end end
-    -- 68 hours of listings, 4 sale prices of which 3 are connected, 4 sales bars.
-    check("unknown hours leave gaps",lines==68+4+2+4,lines)
+    -- Asks: four flat pieces, three steps and one single hour. Listings: two flat pieces and a peak.
+    check("unknown hours leave gaps",lines==8+4,lines)
+    local dots=0;for _,f in ipairs(frames) do if f.parent==graph and f.round and f:IsVisible() then dots=dots+1 end end
+    check("a dot for each hour with sales, and the ringed newest price",dots==4+2,dots)
     if DUMP_GRAPH then drawPage(DUMP_GRAPH) end
     if SHOT then S.keepChart=SHOT("graph");drawPage(S.keepChart) end
     row.script.OnLeave(row)
@@ -1461,10 +1469,32 @@ do
         UIParent.w,UIParent.h=keepW,keepH;S.refresh();step(.2)
     end
     row.script.OnEnter(row)
-    S.rebindChart(row,101,"Swift Boots");check("scrolling changes the graph",visible("Min buyout · 24h")~=nil and visible("7-day sales history not loaded")~=nil and visible("50g")~=nil)
+    S.rebindChart(row,101,"Swift Boots");check("scrolling changes the graph",visible("7 days of sales are not downloaded yet")~=nil and visible("50g")~=nil)
     row.script.OnLeave(row);check("graph hides on leave",not graph:IsVisible())
     row.script.OnEnter(row);row.script.OnHide(row);check("graph hides with its row",not graph:IsVisible())
     S.set.hoverChart=false;row.script.OnEnter(row);check("graph can be turned off",not graph:IsVisible());S.set.hoverChart=true
+    -- Resting on a row asks for the price now.
+    do
+        local at,keep,lives,send,sent=S.atAH,books[100],S.live,C_AuctionHouse.SendSearchQuery,0
+        C_AuctionHouse.SendSearchQuery=function(...) sent=sent+1;return send(...) end
+        S.live={};S.rerank();books[100]={listing(1,100,950000,"Annie"),listing(2,100,970000,"Bob")};queue={}
+        local function rest(s) for _=1,math.ceil(s/.3) do step(.1);deliver() end end
+        S.atAH=false;row.script.OnEnter(row);rest(1);check("no price check away from the auction house",sent==0);row.script.OnLeave(row)
+        S.atAH=true;row.script.OnEnter(row);step(.2);row.script.OnLeave(row);rest(1);check("passing over a row asks nothing",sent==0,sent)
+        row.script.OnEnter(row);step(.5);check("resting on it checks the price",S.checking==100 and visible("Checking the live price...")~=nil)
+        rest(1)
+        check("the graph shows the live price",sent==1 and visible("lowest ask, just now")~=nil and said("95g")~=nil and S.live[100].second==970000,sent)
+        check("so does its row",row.entry.id==100 and row.entry.ask==950000)
+        if SHOT then S.keepChart=SHOT("graph-live");drawPage(S.keepChart) end
+        rest(4);check("one check per hover",sent==1,sent)
+        row.script.OnLeave(row);row.script.OnEnter(row);rest(1);check("a price of a moment ago is used again",sent==1,sent)
+        row.script.OnLeave(row);step(12);books[100][1].buyoutAmount=940000
+        row.script.OnEnter(row);rest(1);check("the next hover checks again",sent==2 and said("94g")~=nil,sent)
+        row.script.OnLeave(row);step(12);books[100]={};row.script.OnEnter(row);rest(1.5)
+        check("nothing found keeps the price",S.checking==nil and S.live[100].first==940000)
+        row.script.OnLeave(row);step(12);browse.commodity=true;sent=0;row.script.OnEnter(row);rest(1);check("stackable items are not asked for",sent==0 and S.checking==nil);browse.commodity=nil
+        row.script.OnLeave(row);S.atAH,books[100],S.live,C_AuctionHouse.SendSearchQuery=at,keep,lives,send;S.rerank();step(.3)
+    end
     -- Item tooltips count only at the auction house.
     local tip=GameTooltip
     rawset(tip,"GetItem",function() return "x",itemLink(100) end);rawset(tip,"GetOwner",function() end)
@@ -1553,22 +1583,56 @@ do
     local real=S.db.log[S.me]
     local function sold(id,name,qty,net,cost) return {kind="sold",id=id,name=name,qty=qty,net=net,cost=cost,cut=0,at=S.now(),bought=cost and S.now()} end
     S.db.log[S.me]={};S.historyChanged();step(.2)
-    local n,average=S.record(100,names[100]);check("no sales yet",n==0 and average==nil,n)
+    local realLots=S.db.lots[S.me];S.db.lots[S.me]={}
+    click("History");click("Sales by item")
+    check("no sales yet",#S.history().items==0 and visible("No sales yet")~=nil and visible("Not in stock")==nil)
     S.db.log[S.me]={sold(100,names[100],1,900000,800000),sold(100,names[100],3,3000000,2300000),sold(nil,names[100],2,5000000),
         sold(101,names[101],1,100000,150000),{kind="expired",id=100,name=names[100],qty=1,loss=500,at=S.now()}}
     S.historyChanged();step(.2)
-    n,average=S.record(100,names[100])
-    check("own sales counted per copy, average only where the cost is known",n==6 and average==200000,average)
-    check("own sales shown",visible("6x  "..S.ink("good","+20g"))~=nil and visible("1x  "..S.ink("bad","-5g"))~=nil)
-    click("Your sales");check("best average first",top(dealA,dealB)==dealA);click("Your sales");check("worst average first",top(dealA,dealB)==dealB);click("Your sales")
+    local list=S.history().items
+    check("own sales counted per copy, average only where the cost is known",#list==2 and list[1].id==100 and list[1].sold==6 and list[1].average==200000 and list[1].gain==800000 and list[1].cost==775000 and list[1].received==1483333,list[1].average)
+    check("own sales shown in history",visible(S.ink("good","+20g"))~=nil and visible(S.ink("good","+80g"))~=nil and visible(S.ink("bad","-5g"))~=nil and visible("No sales yet")==nil)
+    check("most profit first",top(dealA,dealB)==dealA);click("Profit each");check("best average first",top(dealA,dealB)==dealA);click("Profit each");check("worst average first",top(dealA,dealB)==dealB);click("Profit each")
+    table.insert(S.db.log[S.me],1,sold(nil,"Something Else",1,5));S.db.log[S.me][5]=sold(nil,names[101],4,5)
+    S.historyChanged();step(.2)
+    list=S.history().items
+    check("sales without a purchase have no average",#list==3 and list[2].name==names[101] and list[2].sold==4 and list[2].average==nil and list[2].gain==nil and list[3].name=="Something Else",#list)
+    check("and still show the count",visible("Something Else")~=nil)
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+    if SHOT then drawPage(SHOT("history-items")) end
+    for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" and f:IsVisible() then f.script.OnClick(f) end end;step(.2)
+    check("the other tabs show single sales",visible("Not in stock")~=nil and visible("Total profit")~=nil and visible("Last sold")==nil)
+    S.db.log[S.me],S.db.lots[S.me]=real,realLots;S.historyChanged();click("Deals");step(.2)
+    check("sales are not in deals",visible("Your sales")==nil)
     if DUMP_DEALS then drawPage(DUMP_DEALS) end
     if SHOT then local o=S.offer;S.offer=nil;S.refresh();step(.2);drawPage(SHOT("guide"));S.offer=o;S.refresh();step(.2)
         drawPage(SHOT("deals"));S.setLook("theme","midnight");step(.2);drawPage(SHOT("deals-midnight"));S.setLook("theme","parchment");step(.2);drawPage(SHOT("deals-parchment"));S.setLook("theme","ledger");step(.2) end
-    table.insert(S.db.log[S.me],1,sold(nil,"Something Else",1,5));S.db.log[S.me][5]=sold(nil,names[101],4,5)
-    S.historyChanged();step(.2)
-    n,average=S.record(101,names[101]);check("sales without a purchase have no average",n==4 and average==nil,n)
-    check("and still show the count",visible("4x")~=nil)
-    S.db.log[S.me]=real;S.historyChanged();step(.2)
+end
+-- Search ------------------------------------------------------------------------
+do
+    local box=edits()[1]
+    local function type_(str) box:SetText(str);box.script.OnTextChanged(box,true);step(.2) end
+    local first,second=names[100],names[101]
+    local function shown() local l=S.shownDeals();return #l,l[1] and l[1].id end
+    check("search starts empty",box.text=="" and visible("Search items")~=nil and shown()==2)
+    S.checked={};S.checkItem(101)
+    type_(first:upper());local n,id=shown()
+    check("search filters by name",n==1 and id==100 and visible("Search items")==nil and top(first,second)==first and visible("1 more checked outside this search")~=nil,n)
+    local words={};for w in first:gmatch("%S+") do table.insert(words,1,w) end
+    type_("  "..table.concat(words," ").." ");n,id=shown();check("words match in any order",n==1 and id==100,n)
+    check("checked items stay checked while searching",#S.checkedItems()==1 and visible("Whisper checked items (1)")~=nil)
+    S.checkAll(true);check("check all adds what was found",S.checked[100] and S.checked[101] and #S.checkedItems()==2)
+    S.checkAll(false);check("uncheck all removes only that",not S.checked[100] and S.checked[101])
+    if SHOT then drawPage(SHOT("search")) end
+    type_("zzz");check("nothing found",shown()==0 and visible("No deal matches your search")~=nil and visible("Clear search")~=nil and visible("Scan").enabled==false)
+    if SHOT then drawPage(SHOT("search-none")) end
+    click("Clear search");box.script.OnTextChanged(box,false);step(.2);check("search cleared",box.text=="" and shown()==2 and visible("No deal matches")==nil)
+    -- The same box searches favorites.
+    S.toggleFavorite(S.items[100]);S.toggleFavorite(S.items[101]);type_(second);S.show("Deals","Favorites");step(.2)
+    n,id=shown();check("search also covers favorites",n==1 and id==101 and box.text==second,n)
+    type_("zzz");check("no favorite found",visible("No favorite matches your search")~=nil)
+    box.script.OnEscapePressed(box);box.script.OnTextChanged(box,true);step(.2);check("escape clears the search",box.text=="" and shown()==2)
+    S.toggleFavorite(S.items[100]);S.toggleFavorite(S.items[101]);S.show("Deals","Deals");S.checked={};S.refresh();step(.2)
 end
 -- Checked items in bulk -----------------------------------------------------------
 do
@@ -1765,7 +1829,7 @@ do
         check("a scan starts with 100 items",S.scan~=nil and S.scan.total==total and #browse.asked==1 and #browse.asked[1]==100 and visible("Checking lowest asks... 0 of "..total)~=nil and visible("Stop")~=nil,#browse.asked)
         oldLevel[3006]=40
         for _=1,10 do deliver() end
-        check("a scan ends by itself",S.scan==nil and #browse.asked==4 and visible("Updated "..found.." of "..total.." lowest asks. Not found, so unchanged: "..(total-found)..".")~=nil,S.scanNote and S.scanNote.text)
+        check("a scan ends by itself",S.scan==nil and #browse.asked==4 and visible("Updated "..found.." of "..total.." lowest asks. "..(total-found).." not found.")~=nil,S.scanNote and S.scanNote.text)
         check("no item with random suffixes is looked up",S.live[956]==nil)
         check("the list shows the new asks",row(3010).ask==900000 and row(3001).ask==1050000 and row(3003).ask==1000000 and row(3003).why~=nil)
         check("found under the other level, or once its level is known",row(3004).ask==900000 and row(3006).ask==900000)
@@ -1877,6 +1941,21 @@ if SNAPSHOT then
         check("live tiers",(tiers.boeMid or 0)>100 and (tiers.boeHigh or 0)>10,tiers.boeMid);check("ranking tiers is quick",t<.25,t)
         REPORT(string.format("  %d mid and %d high tier, ranked in %.0f ms. %s",tiers.boeMid or 0,tiers.boeHigh or 0,t*1000,S.hiddenText()))
         S.show("Deals","Deals");step(.2);if SHOT then drawPage(SHOT("live-boe")) end
+        -- Every graph of real prices must fit its frame.
+        do
+            local anchor,size=CreateFrame("Frame",nil,UIParent),S.set.scale;S.set.scale=100;GameTooltip:Hide();t=os.clock()
+            local n=0
+            for i,c in ipairs(list) do
+                S.showChart(anchor,c.id,c.item.name);n=n+1
+                if SHOT and (i==1 or i==4 or i==60 or i==#list) then S.setLook("theme",i==4 and "parchment" or i==60 and "midnight" or "ledger");S.hideChart();S.showChart(anchor,c.id,c.item.name);step(.1);S.keepChart=SHOT("live-graph-"..(i==#list and "last" or i));drawPage(S.keepChart) end
+            end
+            REPORT(string.format("  %d graphs, %.1f ms each",n,(os.clock()-t)*1000/n))
+            for _,f in ipairs(frames) do
+                local p=f.kind=="Texture" and f:IsVisible() and f.point
+                if p and p[1]=="TOPLEFT" and type(p[2])=="number" and f.w and f.parent.w==532 and (p[2]<0 or p[2]+f.w>532 or p[3]>0 or -p[3]+f.h>344) then check("mark inside the graph",false,p[2]..","..p[3]) end
+            end
+            S.setLook("theme","ledger");S.hideChart();S.set.scale=size
+        end
         S.setKind("boeMid",false);S.setKind("boeHigh",false)
     end
 end

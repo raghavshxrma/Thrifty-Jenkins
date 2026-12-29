@@ -91,9 +91,9 @@ function S.buildHistory(p)
     end
 
     -- Everything that happened
-    local kinds={{"All",60},{"Sold",60,"sold"},{"Bought",64,"bought"},{"Listed",60,"listed"},{"Not sold",70,"failed"}}
+    local kinds={{"All",60},{"Sold",60,"sold"},{"Bought",64,"bought"},{"Listed",60,"listed"},{"Not sold",70,"failed"},{"Sales by item",100,"items"}}
     local tabs=U.segments(p,10,-222,kinds,function(i) filter=kinds[i][3];S.refresh() end)
-    local everyone=U.check(p,366,-226,"All my characters",110,function(on) all=on;S.refresh() end)
+    local everyone=U.check(p,466,-226,"All my characters",110,function(on) all=on;S.refresh() end)
     local stock=button(p,W-170,-222,160,"Not in stock",function()
         if picked and picked.lot then picked.lot.gone=not picked.lot.gone or nil;S.historyChanged() end
     end)
@@ -117,6 +117,23 @@ function S.buildHistory(p)
         function(e) picked=e end,
         function(e) return e.id,e.name end)
     local none=U.empty(rows.card,170,-90,600)
+    -- The same place, for the sales of each item added up
+    local sales=U.list(p,10,-252,266,{
+        {"Item",260,function(t) return (t.id and S.itemName(t.id,t.name) or t.name):lower() end,icon=true},
+        {"Sold",60,function(t) return t.sold end,"Copies sold, also those without a recorded purchase.",right=true},
+        {"Paid each",100,function(t) return t.cost end,"Average price you paid. Copies without a recorded purchase are left out.",right=true},
+        {"Received each",100,function(t) return t.received end,"Average the mail paid you for a copy, after the cut and without your deposit.",right=true},
+        {"Profit each",100,function(t) return t.average end,"Average profit after the 5% cut. Copies without a recorded purchase are left out.",right=true},
+        {"Total profit",110,function(t) return t.gain end,"Profit on all copies with a recorded purchase, after the 5% cut. Lost deposits are not taken off.",right=true},
+        {"Held",80,function(t) return t.wait end,"Average time from purchase to sale.",right=true},
+        {"Last sold",116,function(t) return t.last end,indent=16}},
+        function(t)
+            return t.id and S.colorName(t.id,t.name) or t.name,tostring(t.sold),S.money(t.cost),S.money(t.received),profit(t.average),profit(t.gain),
+                t.wait and span(t.wait) or "--",S.dayClock(t.last)
+        end,
+        function() end,
+        function(t) return t.id,t.name end)
+    local noSales=U.empty(sales.card,170,-90,600)
 
     return function()
         h=S.history(all)
@@ -135,6 +152,12 @@ function S.buildHistory(p)
         details[4]:SetText(S.money(h.cut))
         details[5]:SetText(S.money(h.lost))
 
+        local grouped=filter=="items"
+        rows.card:SetShown(not grouped);sales.card:SetShown(grouped);stock:SetShown(not grouped)
+        if grouped then
+            sales.update(h.items)
+            if #h.items>0 then noSales.set() else noSales.set("No sales yet","Sales appear when you open your mailbox.") end
+        end
         local data={}
         for _,e in ipairs(h.rows) do
             if not filter or e.kind==filter or filter=="failed" and (e.kind=="expired" or e.kind=="cancelled") then data[#data+1]=e end

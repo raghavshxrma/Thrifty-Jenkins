@@ -8,7 +8,7 @@ read_globals={
     "ATTACHMENTS_MAX_RECEIVE", "AUCTION_DURATION_ONE", "AUCTION_DURATION_THREE", "AUCTION_DURATION_TWO",
     "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT", "CHAT_IGNORED", "ChatFrameUtil", "ChatFrame_AddMessageEventFilter", "CUSTOM_CLASS_COLORS", "CloseAllBags",
     "C_AddOns", "C_AuctionHouse", "C_ChatInfo", "C_Container", "C_FriendList", "C_Item", "C_PartyInfo",
-    "C_UI", "CreateFont", "CreateFrame", "ERR_CHAT_PLAYER_NOT_FOUND_S", "ERR_TRADE_COMPLETE", "Enum",
+    "C_UI", "CreateColor", "CreateFont", "CreateFrame", "ERR_CHAT_PLAYER_NOT_FOUND_S", "ERR_TRADE_COMPLETE", "Enum",
     "GameTooltip", "GetAddOnMetadata", "GetCurrentRegion", "GetCursorPosition", "GetFramesRegisteredForEvent",
     "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxItemLink", "GetInboxNumItems",
     "GetItemInfo", "GetItemInfoInstant", "GetMoney", "GetNormalizedRealmName", "GetPlayerTradeMoney",

@@ -1,9 +1,11 @@
--- Hover graph: the original addon's 7 day chart. Hourly sale price, units sold and units listed.
+-- Hover graph: the last 7 days of one item. Lowest ask and sale prices, units sold and units listed, by the hour.
 local _,S=...
 local WHITE="Interface\\Buttons\\WHITE8x8"
 local W,H,HOURS=532,344,168
 local HOUR,DAY,WEEK=3600,86400,604800
-local chart,owner,shownID,shownMarket
+local REST=.3 -- seconds
+local chart,owner,shownID,shownMarket,shownName
+local since,looked,drawnLive,drawnCheck
 
 -- "2500x7" is a value repeated 7 times, an empty value is an unknown hour.
 local function expand(str)
@@ -85,15 +87,30 @@ local function gold(c)
     if g==0 then return silver.."s" end
     return g.."g "..silver.."s"
 end
-local function label(f,x,y,w,role,size)
+-- Where things are, from the top left of the graph. Three small charts share one time axis, each with its own scale.
+local PAD,X0,X1=16,16,460
+local PRICE,SOLD,LISTED={126,212},{238,264},{284,298}
+local GUTTER=X1+8 -- values of the scales, right of the charts
+
+local function label(f,x,y,w,role,size,side)
     local t=f:CreateFontString(nil,"OVERLAY",(S.font(role,size)))
-    t:SetPoint("TOPLEFT",x,-y);t:SetWidth(w);t:SetJustifyH("LEFT")
+    t:SetPoint("TOPLEFT",x,-y);t:SetWidth(w);t:SetJustifyH(side or "LEFT");t:SetWordWrap(false)
     return t
 end
 local function rect(f,x,y,w,h,role,alpha)
     local t=f:CreateTexture(nil,"BACKGROUND")
     t:SetPoint("TOPLEFT",x,-y);t:SetSize(w,h);S.skin(t,role,alpha or 1)
+    return t
 end
+local function round(f,layer,level)
+    local t=f:CreateTexture(nil,layer,nil,level)
+    local mask=f:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(t);t:AddMaskTexture(mask)
+    return t
+end
+local function dotAt(t,x,y,size) t:ClearAllPoints();t:SetPoint("TOPLEFT",x-size/2,-(y-size/2));t:SetSize(size,size);t:Show() end
+local STATS={"vs 7 day avg","Avg sale","7 day low","Est. sold / day","Listed"}
 local function build(parent)
     local f=CreateFrame("Frame",nil,parent or UIParent,"BackdropTemplate")
     f:SetSize(W,H);f:EnableMouse(false)
@@ -103,42 +120,114 @@ local function build(parent)
         local bg,edge=S.theme.panel,S.theme.line
         f:SetBackdropColor(bg[1],bg[2],bg[3],1);f:SetBackdropBorderColor(edge[1],edge[2],edge[3],1)
     end)
-    f.title=label(f,14,12,505,"text","M");f.meta=label(f,14,33,510,"muted")
-    f.title:SetWordWrap(false);f.meta:SetWordWrap(false)
-    f.metrics={}
-    for i,title in ipairs({"EST. SALE AVG · 48H","LISTED","EST/DAY","7D LOW"}) do
-        local x=12+(i-1)*128
-        rect(f,x,56,124,43,"raised")
-        local heading=label(f,x+6,61,116,"muted");heading:SetWordWrap(false);heading:SetText(title)
-        if i==1 then f.saleHeading=heading end
-        f.metrics[i]=label(f,x+6,78,116,"text","M")
+    rect(f,1,1,W-2,2,"accent")
+    -- Which item, and what it costs now.
+    f.icon=S.ui.icon(f,PAD,-14,30)
+    f.title=label(f,56,14,300,"text","M");f.meta=label(f,56,32,250,"muted")
+    f.ask=label(f,W-PAD-160,11,160,"text","L","RIGHT");f.askNote=label(f,W-PAD-200,32,200,"muted",nil,"RIGHT")
+    rect(f,PAD,54,W-2*PAD,1,"line",.6)
+    f.stats,f.heads={},{}
+    for i,title in ipairs(STATS) do
+        local x=PAD+(i-1)*102
+        f.heads[i]=label(f,x,62,98,"muted");f.heads[i]:SetText(title)
+        f.stats[i]=label(f,x,76,98,"text","M")
     end
-    f.legend=label(f,14,109,510)
-    for _,y in ipairs({135,170,205,221,257}) do rect(f,83,y,432,1,"line",.6) end
-    f.days={}
-    for day=1,6 do
-        local x=83+day*432/7
-        rect(f,x,135,.6,122,"line",.5)
-        f.days[day]=label(f,x-26,263,52,"muted")
-        f.days[day]:SetJustifyH("CENTER")
-    end
-    f.single=label(f,10,165,72,"muted")
-    f.high=label(f,10,132,72,"muted");f.low=label(f,10,198,72,"muted")
-    f.volume=label(f,10,221,72)
-    f.left=label(f,83,263,155,"muted");f.right=label(f,390,263,125,"muted");f.right:SetJustifyH("RIGHT")
-    f.profit=label(f,14,322,510)
-    f.live=label(f,14,302,510,"muted");f.footer=label(f,14,282,510,"muted")
-    f.pool,f.used={},0
+    rect(f,PAD,97,W-2*PAD,1,"line",.6)
+    -- What the marks mean.
+    f.keys=CreateFrame("Frame",nil,f);f.keys:SetPoint("TOPLEFT",0,0);f.keys:SetSize(W,H)
+    rect(f.keys,PAD,110,12,2,"ask")
+    label(f.keys,PAD+18,106,80,"muted"):SetText("Lowest ask")
+    f.keys.dot=round(f.keys,"ARTWORK");S.skin(f.keys.dot,"sale",1);dotAt(f.keys.dot,PAD+107,111,6)
+    f.keys.sale=label(f.keys,PAD+115,106,100,"muted")
+    for i=0,1 do rect(f.keys,PAD+216+i*8,110,5,1,"muted") end
+    label(f.keys,PAD+234,106,120,"muted"):SetText("7 day average")
+    f.keys.sold=label(f.keys,PAD,222,300,"muted");f.keys.listed=label(f.keys,PAD,269,200,"muted")
+    rect(f.keys,X0,SOLD[2],X1-X0,1,"line")
+    f.keys.soldMax=label(f.keys,GUTTER,SOLD[1]-2,W-PAD-GUTTER,"muted");f.keys.listedMax=label(f.keys,GUTTER,LISTED[1]-3,W-PAD-GUTTER,"muted")
+    -- The newest price, ringed so it stands out on the line.
+    f.ring,f.tip=round(f,"OVERLAY",1),round(f,"OVERLAY",2)
+    S.skin(f.ring,"panel",1);S.skin(f.tip,"ask",1)
+    f.none=label(f,PAD,176,W-2*PAD,"text","M","CENTER");f.noneNote=label(f,PAD,196,W-2*PAD,"muted",nil,"CENTER")
+    f.left=label(f,PAD,324,250,"muted");f.right=label(f,W-PAD-250,324,250,"muted",nil,"RIGHT")
+    -- Marks that depend on the item. Made when needed, then used again.
+    f.pools={line={used=0},box={used=0},dot={used=0},text={used=0}}
     f:Hide()
     return f
 end
+local MAKE={
+    line=function(f) return f:CreateLine(nil,"ARTWORK") end,
+    box=function(f) return f:CreateTexture(nil,"BORDER") end,
+    dot=function(f) return round(f,"OVERLAY",0) end,
+    text=function(f) return label(f,0,0,60,"muted") end,
+}
+local function take(f,kind)
+    local p=f.pools[kind]
+    p.used=p.used+1
+    local m=p[p.used]
+    if not m then m=MAKE[kind](f);p[p.used]=m end
+    m:Show()
+    return m
+end
 local function line(f,x,y,x2,y2,role,width)
-    f.used=f.used+1
-    local l=f.pool[f.used]
-    if not l then l=f:CreateLine(nil,"ARTWORK");f.pool[f.used]=l end
+    local l,c=take(f,"line"),S.theme[role]
     l:SetStartPoint("TOPLEFT",f,x,-y);l:SetEndPoint("TOPLEFT",f,x2,-y2)
-    local c=S.theme[role]
-    l:SetColorTexture(c[1],c[2],c[3],1);l:SetThickness(width);l:Show()
+    l:SetColorTexture(c[1],c[2],c[3],1);l:SetThickness(width)
+end
+local function box(f,x,y,w,h,role,alpha)
+    local t,c=take(f,"box"),S.theme[role]
+    t:ClearAllPoints();t:SetPoint("TOPLEFT",x,-y);t:SetSize(w,h)
+    t:SetColorTexture(c[1],c[2],c[3],alpha)
+    return t
+end
+local function write(f,x,y,w,str,side)
+    local t=take(f,"text")
+    t:ClearAllPoints();t:SetPoint("TOPLEFT",x,-y);t:SetWidth(w);t:SetJustifyH(side or "LEFT");t:SetText(str)
+end
+-- Fades from the line down to nothing. The strip under a high price starts stronger, so neighbours match.
+local function fade(f,x,y,w,bottom,tall,role)
+    if bottom-y<1 or w<=0 then return end
+    local top=.03+.25*(bottom-y)/tall
+    local t,c=box(f,x,y,w,bottom-y,role,top/2),S.theme[role]
+    if CreateColor and t.SetGradient then
+        t:SetColorTexture(1,1,1,1)
+        t:SetGradient("VERTICAL",CreateColor(c[1],c[2],c[3],.03),CreateColor(c[1],c[2],c[3],top))
+    end
+end
+-- Draws list {time,value} as a line. Hours that are unknown leave a gap, and a price that stays the same is one piece.
+local function trace(f,list,x,y,role,width,bottom,tall)
+    local piece
+    local function flush()
+        if not piece then return end
+        local x1,y1,x2,y2=piece[1],piece[2],piece[3],piece[4]
+        line(f,x1,y1,x2,y2,role,width)
+        if bottom then fade(f,x1,(y1+y2)/2,x2-x1,bottom,tall,role) end
+        piece=nil
+    end
+    local pt,px,py
+    for i,p in ipairs(list) do
+        local cx,cy=x(p[1]),y(p[2])
+        local joined=pt and p[1]-pt<2*HOUR
+        if joined then
+            if piece and piece[2]==piece[4] and piece[4]==cy then piece[3]=cx
+            else flush();piece={px,py,cx,cy} end
+        else
+            flush()
+            local after=list[i+1]
+            -- A single known hour is a short dash.
+            if not after or after[1]-p[1]>=2*HOUR then line(f,cx-1.5,cy,cx+1.5,cy,role,width) end
+        end
+        pt,px,py=p[1],cx,cy
+    end
+    flush()
+end
+-- Round numbers to put on the price scale: the lowest, the highest and the step between them.
+local function scale(low,high)
+    if high-low<high*.02 then low,high=low*.9,high*1.1 end
+    local rough=(high-low)/3
+    local power=10^math.floor(math.log10(rough))
+    local step=10*power
+    for _,m in ipairs({1,2,2.5,5}) do if m*power>=rough then step=m*power;break end end
+    return math.floor(low/step)*step,math.ceil(high/step)*step,step
 end
 
 -- On the Market page, hovering over a sales bar shows what sold in that hour.
@@ -176,7 +265,7 @@ local function bindBar(f,id,point,x,width)
         f.bars[f.barCount]=bar
     end
     bar.id,bar.hour=id,point
-    bar:ClearAllPoints();bar:SetPoint("TOPLEFT",x-width/2,-219);bar:SetSize(width,38);bar:Show()
+    bar:ClearAllPoints();bar:SetPoint("TOPLEFT",x-width/2,-SOLD[1]+4);bar:SetSize(width,SOLD[2]-SOLD[1]+4);bar:Show()
 end
 
 -- The chart as a list of {t,ask,listed,sold,value}, listed and sold -1 when unknown.
@@ -197,139 +286,189 @@ local function points(id)
 end
 S.chartPoints=points
 
+local function ago(at)
+    local s=math.max(0,math.floor(S.now()-at))
+    if s<10 then return "just now" end
+    if s<60 then return s.."s ago" end
+    return s<HOUR and math.floor(s/60).."m ago" or s<2*DAY and math.floor(s/HOUR).."h ago" or math.floor(s/DAY).."d ago"
+end
+-- The time axis: a line at every midnight with the day between them, or every 6 hours for the 24 hour view.
+local function days(f,x,first,last,overview)
+    local d=date("*t",last)
+    local at=last-d.hour*HOUR-d.min*60-d.sec
+    if overview then
+        at=at+math.floor(d.hour/6)*6*HOUR
+        while at>first do
+            local cx=x(at)
+            box(f,cx,PRICE[1],1,LISTED[2]-PRICE[1],"line",.35)
+            if cx>X0+24 and cx<X1-24 then write(f,cx-30,304,60,S.clock(at),"CENTER") end
+            at=at-6*HOUR
+        end
+        return
+    end
+    local right=X1
+    while true do
+        local cx=math.max(X0,x(at))
+        if at>first then box(f,cx,PRICE[1],1,LISTED[2]-PRICE[1],"line",.35) end
+        -- Half a day at either end has room for its name only when it is wide enough.
+        if right-cx>=38 then write(f,(cx+right)/2-30,304,60,(date("%a %d",at+HOUR):gsub(" 0"," ")),"CENTER") end
+        if at<=first then return end
+        right,at=cx,at-DAY
+    end
+end
+
 local function render(f,id,name)
-    for i=1,f.used do f.pool[i]:Hide() end
-    f.used=0
+    for _,p in pairs(f.pools) do
+        for i=1,p.used do p[i]:Hide() end
+        p.used=0
+    end
     if f.bars then
         for _,bar in ipairs(f.bars) do bar:Hide() end
         f.barCount=0
     end
-    local item=S.items[id]
-    local get=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-    local class=get and select(6,get(id))
-    f.title:SetText(S.colorName(id,name or item and item.name,item and item.quality)..(class==9 and "  /  ID "..id or ""))
-    local title=S.marketTitle(S.market):upper()
+    local now,item,live=S.now(),S.items[id],S.live[id]
     local a,overview,stamp=points(id)
+    local asks,units=S.series(id)
     local span=overview and 23*HOUR or WEEK
-    local now=S.now()
-    local priceLow,priceHigh,lastListed
-    local volumeMax,soldMax,sold,soldSamples,weekUnits,active,knownIntervals=1,1,0,0,0,0,0
-    local recentValue,recentUnits,weekLow=0,0
-    if a then
-        for _,p in ipairs(a) do
-            local t,ask,n,v,value=p[1],p[2],p[3],p[4],p[5]
-            if v>=0 then knownIntervals=knownIntervals+1 end
-            if v>0 then weekUnits=weekUnits+v;active=active+1 end
-            if overview then p.price=ask>0 and ask or nil
-            elseif v>0 and value and value>0 then
-                p.price=value/v
-                if t>now-2*DAY and stamp>=now-DAY then recentValue=recentValue+value;recentUnits=recentUnits+v end
-            end
-            if p.price then priceLow=math.min(priceLow or p.price,p.price);priceHigh=math.max(priceHigh or p.price,p.price) end
-            volumeMax=math.max(volumeMax,n);soldMax=math.max(soldMax,v)
-            if t>stamp-DAY and v>=0 then sold=sold+v;soldSamples=soldSamples+1 end
-            lastListed=n
+    -- A price checked just now continues the line after the last hour that was downloaded.
+    local last=stamp and math.max(stamp,live and live.at or 0)
+    if last and last>stamp+DAY then last=stamp end
+    local first=last and last-span
+    local function x(t) return X0+(X1-X0)*(t-first)/(last-first) end
+
+    -- Numbers -----------------------------------------------------------------
+    local soldMax,listedMax,weekUnits,known,lastListed=0,0,0,0
+    local daySold,dayHours,recentValue,recentUnits=0,0,0,0
+    local prices,sales,counts={},{},{}
+    for _,p in ipairs(a or {}) do
+        local t,n,v,value=p[1],p[3],p[4],p[5]
+        if v>=0 then
+            known,weekUnits,soldMax=known+1,weekUnits+v,math.max(soldMax,v)
+            if t>stamp-DAY then daySold,dayHours=daySold+v,dayHours+1 end
         end
-        local px,py,pl,pt
-        for i,p in ipairs(a) do
-            local t,n,v=p[1],p[3],p[4]
-            local x=83+432*(t-stamp+span)/span
-            local y=p.price and (priceHigh==priceLow and 170 or 205-70*(p.price-priceLow)/(priceHigh-priceLow)) or nil
-            local ly=n>=0 and 257-36*n/volumeMax or nil
-            local adjacent=pt and t-pt<7200
-            if y then
-                if adjacent and py then line(f,px,py,x,y,"price",1.5) end
-                local radius=overview and .8 or 1.45
-                line(f,x-radius,y,x+radius,y,"price",2*radius)
+        if not overview and v>0 and value and value>0 then
+            p.price=value/v
+            sales[#sales+1]={t,p.price,v,value}
+            if t>now-2*DAY and stamp>=now-DAY then recentValue,recentUnits=recentValue+value,recentUnits+v end
+        end
+        if n>=0 then counts[#counts+1]={t,n};listedMax,lastListed=math.max(listedMax,n),n end
+    end
+    local total,hours,weekLow=0,0
+    for h=1,stamp and HOURS or 0 do
+        local t=stamp-(HOURS-h)*HOUR
+        if asks[h] then
+            if t>now-WEEK then weekLow=math.min(weekLow or asks[h],asks[h]) end
+            total,hours=total+asks[h],hours+1
+            if t>=first then prices[#prices+1]={t,asks[h]} end
+        end
+        if overview and h>HOURS-24 and units[h] then daySold,dayHours=daySold+units[h],dayHours+1 end
+    end
+    -- The feed itself trusts a day's sales from 18 observed hours on.
+    if overview and dayHours<18 then dayHours=0 end
+    local ask=live and live.first or item and item.ask
+    if live and live.first and last and last>stamp then prices[#prices+1]={last,live.first} end
+    for _,n in ipairs({item and item.ask or 0,live and live.first or 0}) do if n>0 then weekLow=math.min(weekLow or n,n) end end
+    local average=item and item.avg7 or hours>0 and total/hours or nil
+
+    -- Header ------------------------------------------------------------------
+    f.icon.item(id)
+    f.title:SetText(S.colorName(id,name or item and item.name,item and item.quality))
+    local snapshot=S.data[S.market].stamp
+    f.meta:SetText(S.marketTitle(S.market).."  •  "..S.ink(now-snapshot>DAY and "warn" or "muted","Prices from "..ago(snapshot)))
+    f.ask:SetText(ask and gold(ask) or "Not listed")
+    f.askNote:SetText(S.checking==id and "Checking the live price..." or live and live.first and S.ink("good","Live").." lowest ask, "..ago(live.at)
+        or ask and "Lowest ask, "..ago(snapshot) or "In the latest prices")
+    local off=ask and average and math.floor((ask/average-1)*100+.5)
+    f.stats[1]:SetText(not off and "—" or off==0 and "Same" or off<0 and S.ink("good",(-off).."% below") or off.."% above")
+    local sale,period
+    if recentUnits>0 then sale,period=math.floor(recentValue/recentUnits+.5),"48h"
+    elseif item and item.average and now-snapshot<=DAY then sale,period=item.average,"24h" end
+    f.heads[2]:SetText(period and STATS[2].." ("..period..")" or STATS[2]);f.stats[2]:SetText(gold(sale))
+    f.stats[3]:SetText(gold(weekLow))
+    f.stats[4]:SetText(item and item.sold>0 and item.sold or dayHours>0 and daySold or "—")
+    f.stats[5]:SetText(item and item.listed or lastListed or "—")
+
+    -- Charts --------------------------------------------------------------------
+    local shown=#prices>0 or #sales>0
+    f.keys:SetShown(shown);f.ring:SetShown(false);f.tip:SetShown(false)
+    f.none:SetText(shown and "" or "No price history for this item yet.")
+    f.noneNote:SetText(shown and "" or "The service downloads it for the busiest items first.")
+    if shown then
+        days(f,x,first,last,overview)
+        -- Many sales are averaged per 3 hours, or their dots would run together.
+        local dots=sales
+        if #sales>56 then
+            local bins,order={},{}
+            for _,s in ipairs(sales) do
+                local k=math.floor((last-s[1])/(3*HOUR))
+                if not bins[k] then bins[k]={0,0,0,0};order[#order+1]=bins[k] end
+                local b=bins[k]
+                b[1],b[3],b[4]=b[1]+s[1]*s[3],b[3]+s[3],b[4]+s[4]
             end
-            if ly then line(f,adjacent and pl and px or x-2,adjacent and pl or ly,x,ly,"listed",1) end
+            for _,b in ipairs(order) do b[1],b[2]=b[1]/b[3],b[4]/b[3] end
+            dots=order
+        end
+        -- A few silly listings must not flatten everything else: the highest 3 in 100 may be cut off at the top.
+        local all={}
+        for _,p in ipairs(prices) do all[#all+1]=p[2] end
+        for _,s in ipairs(dots) do all[#all+1]=s[2] end
+        table.sort(all)
+        local newest=prices[#prices]
+        local low,high,step=all[1],math.max(math.min(all[#all],all[math.ceil(#all*.97)]*1.05),newest and newest[2] or 0)
+        low,high,step=scale(low,high)
+        local top,bottom=PRICE[1],PRICE[2]
+        local function y(v) return bottom-(bottom-top)*(math.min(v,high)-low)/(high-low) end
+        for i=0,math.floor((high-low)/step+.5) do
+            local v=low+i*step
+            box(f,X0,y(v),X1-X0,1,"line",.5)
+            write(f,GUTTER,y(v)-5,W-PAD-GUTTER,v>0 and gold(math.floor(v+.5)) or "0")
+        end
+        if average and not overview and average>=low and average<=high then
+            for at=X0,X1-6,12 do box(f,at,y(average),6,1,"muted",.8) end
+        end
+        trace(f,prices,x,y,"ask",2,bottom,bottom-top)
+        for _,s in ipairs(dots) do
+            local d,c=take(f,"dot"),S.theme.sale
+            d:SetColorTexture(c[1],c[2],c[3],.95);dotAt(d,x(s[1]),y(s[2]),6)
+        end
+        if newest and last-newest[1]<2*HOUR then dotAt(f.ring,x(newest[1]),y(newest[2]),11);dotAt(f.tip,x(newest[1]),y(newest[2]),7) end
+        f.keys.sale:SetText(dots==sales and "Est. sale price" or "Est. sale, per 3h")
+        f.keys.sold:SetText(overview and "7 days of sales are not downloaded yet" or "Est. sold per hour")
+        f.keys.listed:SetText(overview and "" or "Listed")
+        f.keys.soldMax:SetText(soldMax>0 and "max "..soldMax or "");f.keys.listedMax:SetText(listedMax>0 and "max "..listedMax or "")
+        for i,p in ipairs(a) do
+            local v=p[4]
             if v>0 then
-                line(f,x,257,x,257-math.max(3,36*v/soldMax),"sold",2.05)
+                local cx,tall=x(p[1]),math.max(3,(SOLD[2]-SOLD[1])*v/soldMax)
+                box(f,cx-1,SOLD[2]-tall,2,tall,"sale",1)
                 -- Easier to hit than the bar itself, without covering a neighbour.
                 if f.bars then
                     local room=3*HOUR
                     for _,k in ipairs({-2,-1,1,2}) do
                         local near=a[i+k]
-                        if near and near[4]>0 then room=math.min(room,math.abs(near[1]-t)) end
+                        if near and near[4]>0 then room=math.min(room,math.abs(near[1]-p[1])) end
                     end
-                    bindBar(f,id,p,x,math.min(8,432*room/span))
+                    bindBar(f,id,p,cx,math.min(8,(X1-X0)*room/span))
                 end
             end
-            px,py,pl,pt=x,y,ly,t
         end
-        local asks,units=S.series(id)
-        if overview then
-            for h=HOURS-23,HOURS do if units[h] then sold=sold+units[h];soldSamples=soldSamples+1 end end
-            -- The feed itself trusts a day's sales from 18 observed hours on.
-            if soldSamples<18 then soldSamples=0 end
-        end
-        for h=1,HOURS do if asks[h] and stamp-(HOURS-h)*HOUR>now-WEEK then weekLow=math.min(weekLow or asks[h],asks[h]) end end
-    end
-    local average,period
-    if recentUnits>0 then average,period=math.floor(recentValue/recentUnits+.5),"48H"
-    elseif item and item.average and (S.snapshotAge() or DAY+1)<=DAY then average,period=item.average,"24H" end
-    f.saleHeading:SetText(period and "EST. SALE AVG · "..period or "EST. SALE AVG")
-    f.metrics[1]:SetText(gold(average))
-    local listed=item and item.listed or lastListed
-    f.metrics[2]:SetText(listed and listed>=0 and listed or "—")
-    f.metrics[3]:SetText(item and item.sold>0 and item.sold or soldSamples>0 and sold or "—")
-    local live=S.live[id]
-    for _,ask in ipairs({item and item.ask or 0,live and live.first or 0}) do
-        if ask>0 then weekLow=math.min(weekLow or ask,ask) end
-    end
-    f.metrics[4]:SetText(gold(weekLow))
-    if overview or not a then
-        f.legend:SetText((overview and S.ink("price","Min buyout · 24h").."     " or "").."7-day sales history not loaded")
-    else
-        f.legend:SetText("Last 7 days     "..S.ink("price",priceHigh and "Hourly est. sale price" or "No priced sales reported").."     "..S.ink("sold","Est. sold").."     "..S.ink("listed","Listed"))
-    end
-    f.high:SetText(priceHigh and priceLow~=priceHigh and gold(priceHigh) or "")
-    f.single:SetText(priceHigh and priceHigh==priceLow and gold(priceHigh) or "")
-    f.low:SetText(priceLow and priceLow~=priceHigh and gold(priceLow) or "")
-    f.volume:SetText(a and not overview and S.ink("listed","Listed "..volumeMax).."\n"..S.ink("sold","Sold "..soldMax) or "")
-    local function tick(at) return overview and S.dayClock(at) or date("%b %d",at) end
-    f.left:SetText(stamp and tick(stamp-span) or "")
-    f.right:SetText(stamp and tick(stamp) or "")
-    for day,mark in ipairs(f.days) do
-        mark:SetText(stamp and not overview and date("%b %d",stamp-WEEK+day*DAY) or "")
-    end
-    if not a then f.footer:SetText("No price history for this item yet.")
-    elseif overview then f.footer:SetText("The market service adds 7-day history to the busiest deals first.")
-    else
-        local totals=knownIntervals>0 and weekUnits.." est. sold in "..active.." intervals" or "Sold volume unavailable"
-        f.footer:SetText("7 days    •    "..totals.."    •    "..#a.." snapshots"..(now-stamp>DAY and "   "..S.ink("warn","History only") or ""))
-    end
-    -- The newest sale: from the snapshot, or the last priced hour when the item is no longer listed.
-    local saleTime,salePrice,saleUnits=item and item.lastSaleTime,item and item.lastSale,1
-    if a and not overview then
-        for i=#a,1,-1 do
-            local p=a[i]
-            if p.price then
-                local same=saleTime and math.floor(saleTime/HOUR)==math.floor(p[1]/HOUR)
-                if not saleTime or same or p[1]>saleTime then saleTime,salePrice,saleUnits=same and saleTime or p[1],math.floor(p.price+.5),p[4] end
-                break
-            end
+        if listedMax>0 then
+            trace(f,counts,x,function(n) return LISTED[2]-(LISTED[2]-LISTED[1])*n/listedMax end,"listed",1)
         end
     end
-    local snapshot=S.data[S.market].stamp
-    if salePrice and saleTime then
-        f.meta:SetText(title.."   •   "..(saleUnits>1 and "Latest hour avg." or "Last est. sale")..": "..gold(salePrice).." each   •   "..S.dayClock(saleTime))
-    elseif overview then
-        f.meta:SetText(title.."   •   No sale price reported in this snapshot   •   "..S.dayClock(stamp))
-    else
-        f.meta:SetText("auctionhouse.tk.gg  /  "..title.."     •     "..(snapshot and "Market snapshot "..S.dayClock(snapshot) or "No market snapshot"))
-    end
-    local seen=live and live.first and live.at
-    f.live:SetText(seen and "Last AH scan   "..gold(live.first).."   •   "..S.dayClock(live.at,true) or "")
-    local resale=seen and S.resale(item)
-    local text=""
-    if resale then
-        local profit=S.net(resale)-live.first
-        text="Est. profit: "..(profit==0 and "0g" or (profit<0 and "-" or "")..gold(math.abs(profit))).."   •   Based on "..gold(resale)
-        local units=recentUnits>0 and recentUnits or item.sold
-        if units<5 then text=text.."   •   Limited sales data" end
-    end
-    f.profit:SetText(text)
+
+    -- The newest sale: from the snapshot, or the last priced hour when the item is no longer listed. ---
+    local saleTime,salePrice=item and item.lastSaleTime,item and item.lastSale
+    local latest=sales[#sales]
+    if latest and (not saleTime or latest[1]>saleTime) then saleTime,salePrice=latest[1],math.floor(latest[2]+.5) end
+    -- Silver does not matter in a large amount, and the line is short.
+    local function short(n) return gold(n>=1000000 and math.floor(n/10000+.5)*10000 or n) end
+    local counted=not overview and known>0
+    f.left:SetText((counted and weekUnits.." sold in 7 days" or "")
+        ..(salePrice and saleTime and (counted and ", last " or "Last sale ").."at "..short(salePrice)..", "..ago(saleTime) or ""))
+    local row=item and S.row(item)
+    local function gain(title,n) return n and title.." "..S.ink(n>=0 and "good" or "bad",(n>0 and "+" or n<0 and "-" or "")..(n==0 and "0g" or short(math.abs(n)))) or "" end
+    f.right:SetText(row and row.resale and gain("Profit at ask",S.net(row.resale)-row.ask).."   "..gain("at offer",row.profit) or "")
 end
 
 local function clamp(v,a,b) return math.max(a,math.min(v,b)) end
@@ -425,6 +564,17 @@ end
 function S.hideChart(anchor)
     if chart and (not anchor or anchor==owner) then owner,shownID=nil,nil;chart:Hide() end
 end
+local function draw()
+    drawnLive,drawnCheck=S.live[shownID],S.checking
+    render(chart,shownID,shownName)
+end
+-- Every hover over an item of our own window asks the auction house for its price now, once the mouse rests on it.
+-- Whatever changes the price meanwhile, also a scan, shows at once.
+S.onTick(function(now)
+    if not owner or shownMarket~=S.market then return end
+    if drawnLive~=S.live[shownID] or drawnCheck~=S.checking then draw() end
+    if not looked and owner~=GameTooltip and now-since>=REST then looked=S.checkPrice(shownID) end
+end)
 function S.showChart(anchor,id,name)
     if not S.set or not S.set.hoverChart or not id or not S.market then return S.hideChart(anchor) end
     if owner==anchor and shownID==id and shownMarket==S.market then return end
@@ -438,8 +588,9 @@ function S.showChart(anchor,id,name)
         end)
     end
     if owner~=anchor then chart.cx,chart.cy=GetCursorPosition() end
-    owner,shownID,shownMarket=anchor,id,S.market
-    render(chart,id,name)
+    owner,shownID,shownMarket,shownName=anchor,id,S.market,name
+    since,looked=GetTime(),false
+    draw()
     place(chart)
     chart:Show()
 end
