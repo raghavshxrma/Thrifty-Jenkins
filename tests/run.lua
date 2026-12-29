@@ -38,6 +38,8 @@ known.SetBackdropBorderColor=function(s,r,g,b,a) s.edge={r,g,b,a or 1} end
 known.SetTextColor=function(s,r,g,b) s.color={r,g,b} end
 known.SetVertexColor=known.SetTextColor
 known.SetTexture=function(s,t) s.texture=t end
+known.CreateMaskTexture=function(s) return widget("Mask",s) end
+known.AddMaskTexture=function(s,m) assert(m.kind=="Mask" and m.texture and m.all);s.round=true end
 known.SetFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","font object");s.font=f.name end
 known.SetNormalFontObject=known.SetFontObject
 known.SetDisabledFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","font object");s.offFont=f.name end
@@ -184,12 +186,22 @@ function hooksecurefunc(a,b,c)
     t[k]=function(...) local r={old(...)};f(...);return unpack(r) end
 end
 local pages,copper=1,false
+browse.asked,browse.lowest={},{}
 local silent=false
 C_AuctionHouse={
     IsThrottledMessageSystemReady=function() return true end,
     SendBrowseQuery=function(q) browse.last=q.searchString;if not silent then queue[#queue+1]=function() fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED") end end end,
     GetBrowseResults=function() return browse.results or {} end,
     HasFullBrowseResults=function() return true end,
+    -- Finds an item only under its exact key, as the auction house does.
+    SearchForItemKeys=function(keys) assert(#keys>0 and #keys<=100,#keys)
+        browse.asked[#browse.asked+1]=keys
+        if browse.refuse then error("no") end
+        if not silent then queue[#queue+1]=function()
+            local rows={}
+            for _,k in ipairs(keys) do local x=browse.lowest[k.itemID];if x and x.level==k.itemLevel then rows[#rows+1]={itemKey=k,minPrice=x.price};if x.suffixed then rows[#rows+1]={itemKey={itemID=k.itemID,itemLevel=k.itemLevel,itemSuffix=9},minPrice=1} end end end
+            local old=browse.results;browse.results=rows;fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED");browse.results=old
+        end end end,
     GetItemKeyInfo=function() return {isCommodity=browse.commodity or false} end,
     SendSearchQuery=function(k) queue[#queue+1]=function() fire("ITEM_SEARCH_RESULTS_UPDATED",k) end end,
     GetNumItemSearchResults=function(k) return #(books[k.itemID] or {}) end,
@@ -568,7 +580,7 @@ do
     -- Parents before children, in creation order.
     local kids={};for _,f in ipairs(frames) do if f.parent then kids[f.parent]=kids[f.parent] or {};table.insert(kids[f.parent],f) end end
     local function draw(f,clip)
-        if not f.shown then return end
+        if not f.shown or f.kind=="Mask" then return end
         if f.kind=="Line" then
             local x,y=place(f.parent)
             local k=f.parent:GetEffectiveScale()
@@ -1507,6 +1519,72 @@ do
     S.setOffer(700000);step(.2);check("until one is typed",visible("Enter an offer first.")==nil)
     click("Whisper all");for _=1,20 do step(.2);deliver() end;check("then it is sent",#chat==n+1 and chat[#chat].to=="Vic",#chat-n)
     C_AuctionHouse.GetBrowseResults=results;names[953],names[954]=nil,nil
+    -- The circle above the list tells what is in it.
+    local function about(what)
+        for _,f in ipairs(frames) do if f.kind=="FontString" and f.text=="?" and f:IsVisible() then
+            GameTooltip:Clear();f.parent.script.OnEnter(f.parent)
+            return table.concat(GameTooltip.lines,"/"):find(what,1,true)~=nil
+        end end
+    end
+    check("the circle counts the list",about("more BoE shown.") and about("Hidden: "),table.concat(GameTooltip.lines,"/"))
+    -- Scan: the lowest ask of the whole list, 100 items per search.
+    do
+        local oldInfo,oldLevel=C_Item.GetItemInfo,{}
+        for i=1,230 do
+            local id=3000+i
+            gear(id,"Scan Boots "..i,3,1000000,0,2000000);S.items[id].ask2=1100000
+            names[id]="Scan Boots "..i;oldLevel[id]=40
+            browse.lowest[id]={price=900000,level=40}
+        end
+        browse.lowest[3001].price=1050000;browse.lowest[3002].price=1000000;browse.lowest[3003]=nil
+        browse.lowest[3004].level=0;browse.lowest[3005].suffixed=true
+        oldLevel[3006]=nil -- not loaded yet
+        C_Item.GetItemInfo=function(id) local n,l,q=oldInfo(id);return n,l,q,oldLevel[id] end
+        S.live={};S.rerank();click("Deals");S.show("Deals");step(.2)
+        local total=0;for _,c in ipairs(S.shownDeals()) do if not S.mixed(c.item) then total=total+1 end end
+        -- Everything made here except 3003. A few of these ids are items with random suffixes in the catalog.
+        local found=-1;for i=1,230 do if not S.mixed(S.items[3000+i]) then found=found+1 end end
+        browse.asked={};click("Scan")
+        check("a scan starts with 100 items",S.scan~=nil and S.scan.total==total and #browse.asked==1 and #browse.asked[1]==100 and visible("Checking lowest asks... 0 of "..total)~=nil and visible("Stop")~=nil,#browse.asked)
+        oldLevel[3006]=40
+        for _=1,10 do deliver() end
+        check("a scan ends by itself",S.scan==nil and #browse.asked==4 and visible("Updated "..found.." of "..total.." lowest asks. Not found, so unchanged: "..(total-found)..".")~=nil,S.scanNote and S.scanNote.text)
+        check("no item with random suffixes is looked up",S.live[956]==nil)
+        check("the list shows the new asks",row(3010).ask==900000 and row(3001).ask==1050000 and row(3003).ask==1000000 and row(3003).why~=nil)
+        check("found under the other level, or once its level is known",row(3004).ask==900000 and row(3006).ask==900000)
+        check("a suffix does not count",row(3005).ask==900000)
+        check("the next ask is never guessed too high",S.live[3010].second==1000000 and S.live[3001].second==1100000 and S.live[3002].second==1100000)
+        check("the circle remembers the scan",found>200 and about("Last scan 1m ago: Updated "..found))
+        if SHOT then click("Scan");drawPage(SHOT("scan"));click("Stop") end
+        S.scanNote=nil;click("Scan");for _=1,10 do deliver() end;step(21);check("the note goes away",visible("Updated ")==nil or not (visible("Updated ").kind=="FontString"));check("but not from the circle",about("Last scan"))
+        -- Above the known second lowest ask, the new lowest is the limit.
+        browse.lowest[3001].price=1500000;click("Scan");for _=1,10 do deliver() end
+        check("a sold out price raises both",S.live[3001].first==1500000 and S.live[3001].second==1500000)
+        -- Clicking an item goes first, and its search does not read the scan's answer.
+        local results=browse.results
+        browse.results={{itemKey={itemID=3020,itemLevel=40,itemSuffix=0}}};books[3020]={listing(1,3020,870000,"Una")}
+        browse.asked={};browse.lowest[3020].price=870000;browse.last=nil
+        click("Scan");S.findSellers(S.items[3020],700000);step(.5)
+        check("the search waits for the old answer",browse.last==nil and S.scan~=nil)
+        for _=1,20 do deliver() end
+        check("a click during a scan loads the sellers",S.offer.found and S.offer.rows[1].seller=="Una" and S.live[3020].first==870000,S.offer.status)
+        check("and the scan goes on",S.scan==nil and S.scanNote.text:find("^Updated "..found)~=nil and #browse.asked==5,S.scanNote and S.scanNote.text)
+        S.offer=nil;browse.results=results;books[3020]=nil
+        -- Everything that ends one early
+        click("Scan");click("Stop");check("a scan can be stopped",S.scan==nil and S.scanNote.text:find("^Stopped%. Updated 0")~=nil);for _=1,3 do deliver() end;step(3)
+        browse.refuse=true;click("Scan");step(.3);browse.refuse=nil
+        check("a refused scan says so",S.scan==nil and S.scanNote.text:find("refused",1,true)~=nil,S.scanNote and S.scanNote.text)
+        silent=true;click("Scan");step(20);silent=false
+        check("so does one without an answer",S.scan==nil and S.scanNote.text:find("did not answer",1,true)~=nil,S.scanNote and S.scanNote.text)
+        click("Scan");S.setDealsView("Favorites");check("another view does not stop it",S.scan~=nil);S.setDealsView("Deals")
+        fire("AUCTION_HOUSE_CLOSED");step(.3);check("leaving ends the scan",S.scan==nil and S.scanNote.text:find("^The auction house closed%.")~=nil)
+        browse.asked={};S.startScan();click("Scan");check("a scan needs the auction house",S.scan==nil and #browse.asked==0)
+        queue={};fire("AUCTION_HOUSE_SHOW");click("Deals");step(.2)
+        click("Scan");S.checkItem(100);S.whisperChecked();check("whispering ends the scan",S.scan==nil and S.bulk~=nil);S.stopBulk();S.cancelSearches("x");S.checked={}
+        for i=1,230 do local id=3000+i;S.items[id],names[id],instant[id],browse.lowest[id]=nil,nil,nil,nil end
+        C_Item.GetItemInfo=oldInfo;queue={};step(3)
+        S.live,S.scanNote,S.bulkNote,S.offer={},nil,nil,nil;S.rerank();step(.2)
+    end
     -- Favorites
     S.offer=nil;S.refresh();step(.2)
     local tab;for _,f in ipairs(frames) do if f.arrow and f.badge then tab=f end end
@@ -1518,7 +1596,7 @@ do
     if SHOT then drawPage(SHOT("deals-menu")) end
     press(tab);check("and closes it",visible("All deals")==nil)
     press(tab);click("Favorites (2)")
-    check("favorites ignore the limits",S.dealsView=="Favorites" and tab.text=="Favorites" and visible("All deals")==nil and #S.shownDeals()==2 and shownRow(953)~=nil and visible("2 favorites")~=nil)
+    check("favorites ignore the limits",S.dealsView=="Favorites" and tab.text=="Favorites" and visible("All deals")==nil and #S.shownDeals()==2 and shownRow(953)~=nil and about("2 favorites, whatever your limits"))
     check("checks do not carry over",next(S.checked)==nil)
     check("every favorite has a checkbox",shownRow(953).check:IsShown() and shownRow(100).check:IsShown())
     S.checkAll(true);step(.2);check("and all of them can be checked",#S.checkedItems()==2 and visible("Whisper checked items (2)")~=nil);S.checkAll(false)
@@ -1545,7 +1623,7 @@ do
         C_AuctionHouse.GetBrowseResults,gold=results,money
         S.live,S.db.contacts,S.offer={},{},nil;S.checked={};S.rerank();step(.2)
     end
-    click("Chats");press(tab);check("the tab returns to favorites",visible("2 favorites")~=nil and visible("All deals")==nil)
+    click("Chats");press(tab);check("the tab returns to favorites",about("2 favorites") and visible("All deals")==nil)
     S.items[953],S.live=nil,{};S.refresh();step(.2)
     check("a favorite nobody sells stays",row(953) and row(953).ask==nil and visible("Losing Epic Boots")~=nil and row(953).why=="Not in the latest prices")
     click("Losing Epic Boots");shownRow(953).action.script.OnClick(shownRow(953).action);step(.2);click("Close")

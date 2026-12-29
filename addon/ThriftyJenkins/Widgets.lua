@@ -47,6 +47,22 @@ local function hint(frame,title,fn)
     frame:SetScript("OnLeave",function() GameTooltip:Hide() end)
 end
 
+-- A question mark in a circle that explains something while the mouse is on it.
+local function help(parent,x,y,title,fn)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,y);f:SetSize(18,18);f:EnableMouse(true)
+    for i,role in ipairs({"muted","raised"}) do
+        local t=f:CreateTexture(nil,i==1 and "BACKGROUND" or "BORDER")
+        t:SetPoint("TOPLEFT",i-1,1-i);t:SetSize(20-2*i,20-2*i);S.skin(t,role,1)
+        local mask=f:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(t);t:AddMaskTexture(mask)
+    end
+    text(f,0,-3,18,"?","head",nil,"CENTER")
+    hint(f,title,fn)
+    return f
+end
+
 -- Fill, border and text. One primary button per area: the step that most likely comes next.
 local KINDS={
     primary={"accent","accent","onAccent"},normal={"raised","line","text"},ghost={nil,nil,"muted"},
@@ -424,6 +440,6 @@ local function empty(parent,x,y,w)
 end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
-S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
+S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,button=button,segments=segments,edit=edit,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

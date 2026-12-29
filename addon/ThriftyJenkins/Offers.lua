@@ -169,6 +169,84 @@ S.onTick(function(now)
     S.refresh()
 end)
 
+-- Scan: the current lowest ask of every item in the list, 100 items per search ---
+local BATCH,NOTE=100,20
+-- The search only tells the lowest ask. The second lowest is what the resale value is held against, so it is never guessed too high.
+local function setLowest(id,first)
+    local item,live=S.items[id] or {},S.live[id]
+    local was,after=live and live.first or item.ask,live and live.second or item.ask2
+    S.live[id]={first=first,second=was and first<was and was or after and math.max(first,after) or nil,at=S.now()}
+end
+-- The auction house keeps gear under its item level and everything else under 0. The level is unknown until WoW has loaded the item.
+local function levels(id)
+    local get=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    local class=get and select(6,get(id))
+    local level=select(4,S.itemInfo(id)) or 0
+    if class==2 or class==4 then return level,0 end
+    return 0,level
+end
+function S.startScan()
+    if S.scan or S.bulk or S.sending or not S.atAH then return end
+    local todo={}
+    for _,c in ipairs(S.shownDeals()) do
+        -- One price says nothing about an item that comes with different random suffixes.
+        if not S.mixed(c.item) then todo[#todo+1]={id=c.id} end
+    end
+    if #todo==0 then return end
+    S.scanNote=nil
+    S.scan={todo=todo,again={},at=0,total=#todo,found=0,missing=0}
+    S.refresh()
+end
+function S.stopScan(reason)
+    local s=S.scan
+    if not s then return end
+    S.scan=nil
+    S.scanNote={at=S.now(),untilAt=GetTime()+NOTE,text=(reason and reason.." " or "").."Updated "..s.found.." of "..s.total.." lowest asks."
+        ..(s.missing>0 and " Not found, so unchanged: "..s.missing.."." or "")}
+    -- Sorted again only now, so that rows do not move under the cursor during the scan.
+    S.rerank()
+end
+S.onTick(function(now)
+    local note=S.scanNote
+    if note and note.untilAt and now>note.untilAt then note.untilAt=nil;S.refresh() end
+    local s=S.scan
+    if not s then return end
+    if not S.atAH then return S.stopScan("The auction house closed.") end
+    if s.busy or S.searching() then return end
+    -- What was not found is looked up once more under the other level.
+    if s.at>=#s.todo and #s.again>0 then s.todo,s.again,s.at,s.second=s.again,{},0,true end
+    if s.at>=#s.todo then return S.stopScan() end
+    local keys,batch={},{}
+    for i=s.at+1,math.min(s.at+BATCH,#s.todo) do
+        local t=s.todo[i]
+        local level,other=levels(t.id)
+        if s.second and t.level==level then level=other end
+        batch[#batch+1]=t
+        if t.level~=level then
+            t.next=level
+            keys[#keys+1]={itemID=t.id,itemLevel=level,itemSuffix=0,battlePetSpeciesID=0}
+        end
+    end
+    local function read(prices,reason)
+        s.busy=nil
+        if S.scan~=s then return end
+        -- Clicking an item goes first. This batch is asked again after it.
+        if reason=="Replaced" then return end
+        if not prices then return S.stopScan(reason) end
+        s.at=s.at+#batch
+        for _,t in ipairs(batch) do
+            t.level=t.next
+            if prices[t.id] then s.found=s.found+1;setLowest(t.id,prices[t.id])
+            elseif s.second then s.missing=s.missing+1
+            else s.again[#s.again+1]=t end
+        end
+        S.refresh()
+    end
+    if #keys==0 then return read({}) end
+    s.busy=true
+    S.searchPrices(keys,read)
+end)
+
 -- Checked items, whispered one item after another ------------------------------
 -- Items that dropped off the list or can no longer be checked do not count. Best deals first, because a seller gets only one offer.
 function S.checkedItems()
@@ -204,6 +282,7 @@ function S.whisperChecked()
         queue[#queue+1]=plan
     end
     if #queue==0 then return end
+    S.stopScan("Stopped.")
     S.bulkNote=nil
     S.bulk={queue=queue,at=0,sent=0,items=0,skipped=0,failed=0,tried={}}
     S.refresh()

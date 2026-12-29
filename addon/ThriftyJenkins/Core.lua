@@ -120,12 +120,12 @@ end
 local requested={}
 function S.itemInfo(id)
     local get=C_Item and C_Item.GetItemInfo or GetItemInfo
-    local name,link,quality=get(id)
+    local name,link,quality,level=get(id)
     if not name and not requested[id] then
         requested[id]=true
         if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
     end
-    return name,link,quality
+    return name,link,quality,level
 end
 function S.itemName(id,fallback)
     return S.itemInfo(id) or fallback or ("Item "..id)

@@ -83,7 +83,7 @@ end
 function S.setMarket(key)
     S.market,S.items,S.live=key,{},{}
     if key then S.items=S.decode(S.data[key].raw) end
-    S.offer,S.checked=nil,{}
+    S.offer,S.checked,S.scan,S.scanNote=nil,{},nil,nil
     S.rerank()
 end
 function S.snapshotAge()
@@ -245,7 +245,7 @@ local function tierOn(item)
 end
 
 -- One price for several random suffixes says nothing about any of them.
-local function mixed(item)
+function S.mixed(item)
     local code=S.watchCatalog[item.id]
     if S.db.variants[item.id] then return true end
     if code then return code:match("/.(.)")=="r" end
@@ -257,12 +257,12 @@ end
 function S.row(item)
     local c,why
     if not item.ask then why="Not in the latest prices"
-    elseif mixed(item) then why="Prices mix different random suffixes"
+    elseif S.mixed(item) then why="Prices mix different random suffixes"
     else c,why=S.evaluate(item) end
     if c then return c end
     local live=S.live[item.id]
     local ask=live and live.first or item.ask
-    local resale=ask and not mixed(item) and S.resale(item)
+    local resale=ask and not S.mixed(item) and S.resale(item)
     if resale then
         local lowest=ask*S.set.lowPct/100
         local price=math.max(lowest,math.min(S.maxBuy(resale)*.96,ask*S.set.openPct/100))
@@ -339,18 +339,20 @@ S.dealsView="Deals"
 function S.setDealsView(view)
     -- Checked rows that are out of sight must not be whispered.
     if view~=S.dealsView and not S.bulk then S.checked={} end
+    if view~=S.dealsView then S.scanNote=nil end
     S.dealsView=view
 end
 -- Among all deals, rows that are not a deal cannot be checked. Favorites were picked by hand, so all of them can.
 function S.canCheck(c) return not c.why or S.dealsView=="Favorites" end
 function S.shownDeals() return S.dealsView=="Favorites" and S.favorites() or S.candidates() end
--- "12 deals shown. Hidden: 300 below your minimums, 9 over budget"
-function S.hiddenText()
+-- "12 deals shown.", "Hidden: 300 below your minimums, 9 over budget."
+function S.hiddenLines()
     local n,others,parts=0,0,{}
     for _,c in ipairs(S.candidates()) do if c.why then others=others+1 else n=n+1 end end
     for _,w in ipairs({{"minimums","below your minimums"},{"slow","sell too slowly"},{"budget","over budget"},{"types","by item type"},{"you","by you"}}) do
         local k=S.leftOut[w[1]]
         if k then parts[#parts+1]=k.." "..w[2] end
     end
-    return n..(n==1 and " deal" or " deals")..(others>0 and " and "..others.." more BoE" or "").." shown."..(#parts>0 and " Hidden: "..table.concat(parts,", ").."." or "")
+    return n..(n==1 and " deal" or " deals")..(others>0 and " and "..others.." more BoE" or "").." shown.",#parts>0 and "Hidden: "..table.concat(parts,", ").."." or nil
 end
+function S.hiddenText() return table.concat({S.hiddenLines()}," ") end

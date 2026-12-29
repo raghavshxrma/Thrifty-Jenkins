@@ -2,6 +2,7 @@
 local _,S=...
 local A=C_AuctionHouse
 local jobs,job={},nil
+local drain -- until when an answer to a dropped price search may still arrive
 S.atAH=false
 
 local function key(k)
@@ -34,9 +35,16 @@ end
 function S.searchKey(itemKey,callback)
     jobs[#jobs+1]={id=itemKey.itemID,callback=callback,keys={itemKey},seen={},auctions={},index=1,pages=0,phase="item"}
 end
+-- The lowest ask of up to 100 items at once, without their sellers. callback(prices) with prices[itemID], or callback(nil,reason).
+-- An item that is not listed under exactly the given key is missing from prices.
+function S.searchPrices(keys,callback)
+    jobs[#jobs+1]={ask=keys,prices={},callback=callback,keys={},pages=0,phase="prices"}
+end
 function S.cancelSearches(reason)
     local old=jobs
     jobs={}
+    -- The next search must not take that answer for its own.
+    if job and job.ask and job.phase=="waitBrowse" then drain=GetTime()+2 end
     if job then finish(nil,reason) end
     for _,j in ipairs(old) do j.callback(nil,reason) end
 end
@@ -76,6 +84,18 @@ local function send(fn,...)
     return ok
 end
 
+local function readPrices()
+    local prices=job.prices
+    for _,r in ipairs(A.GetBrowseResults() or {}) do
+        local k,price=r.itemKey,S.plain(r.minPrice)
+        -- Random suffixes are different items, so their prices do not count.
+        if key(k) and price and price>0 and (S.plain(k.itemSuffix) or 0)==0 then
+            prices[k.itemID]=math.min(prices[k.itemID] or price,price)
+        end
+    end
+    if not A.HasFullBrowseResults() and job.pages<5 then return wait("moreBrowse") end
+    finish(prices)
+end
 local function readBrowse()
     for _,r in ipairs(A.GetBrowseResults() or {}) do
         local k=r.itemKey
@@ -149,7 +169,7 @@ end
 
 S.onTick(function(now)
     if not job then
-        if not jobs[1] then return end
+        if not jobs[1] or drain and now<drain and S.atAH then return end
         if not S.atAH then return S.cancelSearches("Open the auction house first.") end
         job=table.remove(jobs,1)
         job.deadline=now+30
@@ -158,7 +178,7 @@ S.onTick(function(now)
         if job.retried then return finish(nil,"The auction house did not answer. Try again.") end
         job.retried=true
         job.pages=0
-        wait(#job.keys>0 and "item" or "browse")
+        wait(job.ask and "prices" or #job.keys>0 and "item" or "browse")
     end
     local phase=job.phase
     if phase=="names" then
@@ -170,6 +190,9 @@ S.onTick(function(now)
         wait("waitBrowse")
         send(A.SendBrowseQuery,{searchString=job.name,filters={},itemClassFilters={},
             sorts={{sortOrder=Enum.AuctionHouseSortOrder.Price,reverseSort=false}}})
+    elseif phase=="prices" then
+        wait("waitBrowse")
+        send(A.SearchForItemKeys,job.ask,{{sortOrder=Enum.AuctionHouseSortOrder.Price,reverseSort=false}})
     elseif phase=="moreBrowse" then
         job.pages=job.pages+1
         wait("waitBrowse")
@@ -184,7 +207,10 @@ S.onTick(function(now)
     end
 end)
 
-local function onBrowse() if job and job.phase=="waitBrowse" then readBrowse() end end
+local function onBrowse()
+    drain=nil
+    if job and job.phase=="waitBrowse" then if job.ask then readPrices() else readBrowse() end end
+end
 S.on("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",onBrowse)
 S.on("AUCTION_HOUSE_BROWSE_RESULTS_ADDED",onBrowse)
 local function onItem(k)

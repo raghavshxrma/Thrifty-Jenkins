@@ -26,7 +26,12 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
-- The line above the list counts the items hidden by each kind of setting. Items without recent sales or with too much supply are not counted.
+- Hover over the **?** above the list to see how many deals it shows and how many items each kind of setting hides. Items without recent sales or
+  with too much supply are not counted.
+- **Scan** above the list updates **Lowest ask** for every item in it, deals or favorites, with what the auction house shows now. It looks up 100
+  items at a time and does not load sellers, so it is much quicker than clicking each item. Your own listings count too. Items with random
+  suffixes are left out, and an item that is not found keeps its old price. When the scan ends the list is sorted again, and items that are no longer
+  a deal drop off. You can keep clicking items while it runs. New prices from the service or a login replace the scanned ones.
 - **Mid tier BoE** and **High tier BoE** in Settings, Deal limits, list every rare (blue) or epic (purple) weapon, armor piece, shield, trinket,
   ring and necklace, also when it is over budget, sells slowly, makes no profit or its type is off. Those that are not a deal come after the deals
   with a gray offer and no checkbox, so **Whisper checked items** never includes them. Click one to see its sellers and why it is not a deal.

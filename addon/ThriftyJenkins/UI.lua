@@ -11,7 +11,22 @@ local function buildDeals(p)
     local openMarket,view
     local function adjust() S.show("Settings","Deal limits") end
     -- Above the list: what is in it, and what to do with the checked rows.
-    local count=text(p,14,-14,590,"","muted")
+    local info=U.help(p,14,-11,"What this list shows",function()
+        local lines={}
+        if S.dealsView=="Favorites" then
+            local n=#S.favorites()
+            lines[1]=n..(n==1 and " favorite" or " favorites")..", whatever your limits. Click a star to remove it."
+        else lines={S.hiddenLines()} end
+        local note=S.scanNote
+        if note then lines[#lines+1]="Last scan "..S.waitText(math.max(60,S.now()-note.at)).." ago: "..note.text end
+        return lines
+    end)
+    local scanned=text(p,40,-14,468,"","muted")
+    local scan=button(p,W-440,-8,88,"Scan",function() if S.scan then S.stopScan("Stopped.") else S.startScan() end end)
+    hint(scan,"Scan the lowest asks",function()
+        return {"Updates Lowest ask for every item in this list with what the auction house shows now. It looks up 100 items at a time and does not load their sellers.",
+            S.atAH and "Your offer and Profit change with it, so an item can stop being a deal." or "Open the auction house first."}
+    end)
     local bulk=button(p,W-344,-8,214,"Whisper checked items")
     local limits=button(p,W-124,-8,114,"Adjust limits",adjust)
     hint(limits,"Adjust limits",function() return {"What counts as a good deal, and which item types to show."} end)
@@ -126,8 +141,12 @@ local function buildDeals(p)
         if view~=S.dealsView then view,deals.offset=S.dealsView,0 end
         deals.update(data,function(c) return o and c.id==o.id end)
         local age=S.snapshotAge()
-        count:SetText(not (age and age<=86400) and "" or not starred and S.hiddenText()
-            or #data>0 and #data..(#data==1 and " favorite" or " favorites")..", whatever your limits. Click a star to remove it." or "")
+        info:SetShown(age~=nil and age<=86400)
+        local running,note=S.scan,S.scanNote
+        scanned:SetText(running and "Checking lowest asks... "..running.found+running.missing.." of "..running.total or note and note.untilAt and note.text or "")
+        scan:SetText(running and "Stop" or "Scan")
+        scan.style(running and "danger" or "normal")
+        scan:SetEnabled(running~=nil or S.atAH and #data>0 and not S.bulk and not S.sending)
         if #data>0 then none.set()
         elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
         elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
