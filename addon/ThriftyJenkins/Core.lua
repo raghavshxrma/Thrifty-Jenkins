@@ -26,6 +26,7 @@ S.defaults={
     hoverChart=true,    -- price and sales graph when hovering over an item
     autoOpen=true,      -- open with the auction house
     closeBags=false,    -- close the bags that open with the auction house
+    underScan=true,     -- look for undercuts every minute at the auction house, while the window is open
     launcher=true,      -- small button on screen that opens and closes the window
     autoUpdate=true,    -- the Windows service installs new releases; it reads this from the SavedVariables file, see Updater.cs
     scale=100,          -- percent size of the window, reply alerts and graphs

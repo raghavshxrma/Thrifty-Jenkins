@@ -81,8 +81,23 @@ local function arc(cx,cy,r,from,to,n)
     for i=0,n do local a=math.rad(from+(to-from)*i/n);p[#p+1]=cx+r*math.cos(a);p[#p+1]=cy+r*math.sin(a) end
     return p
 end
+-- The outline of a cogwheel with six teeth.
+local function cog(cx,cy,outer,inner)
+    local p={}
+    local function at(a,r) a=math.rad(a);p[#p+1]=cx+r*math.cos(a);p[#p+1]=cy+r*math.sin(a) end
+    for tooth=0,5 do
+        local a=tooth*60-90
+        at(a-19,inner);at(a-12,outer);at(a+12,outer);at(a+19,inner)
+    end
+    p[#p+1],p[#p+2]=p[1],p[2]
+    return p
+end
 -- WoW leaves out lines much shorter than 2 pixels, so small curves need few points.
 local SYMBOLS={
+    -- arrow heads down and up, an arrow that goes around, a cogwheel
+    down={{4,8,12,16,20,8}},up={{4,16,12,8,20,16}},
+    reload={{23,4,23,10,17,10},arc(12,12,9,-20,-330,14)},
+    gear={cog(12,12,12.5,8.6),arc(12,12,3.9,0,360,6)},
     -- a speech bubble, a person, a thumb down, a pin, two arrows that go around, a person with a plus, a cross, an arrow back, a crossed circle
     chat={{3,3,21,3,21,16,8.5,16,3,21.5,3,3}},
     person={arc(12,7,5,0,360,8),{3,22,4.5,17.5,8.5,15.5,15.5,15.5,19.5,17.5,21,22}},
@@ -108,6 +123,22 @@ local function strokes(f,symbol,x,y,size,thick)
     return lines
 end
 local function ink(lines,role) local c=S.theme[role];for _,l in ipairs(lines) do l:SetColorTexture(c[1],c[2],c[3],1) end end
+
+-- The arrow of a drop-down or a sorted column. set(way,role) turns it "down" or "up" and colors it.
+local function chevron(parent,size)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetSize(size,size)
+    local ways={down=strokes(f,"down",0,0,size,1.4),up=strokes(f,"up",0,0,size,1.4)}
+    local way,role
+    local function draw() for name,lines in pairs(ways) do ink(lines,role);for _,l in ipairs(lines) do l:SetShown(name==way) end end end
+    function f.set(to,tint)
+        tint=tint or "muted"
+        if way~=to or role~=tint then way,role=to,tint;draw() end
+    end
+    f.set("down")
+    S.paint(draw)
+    return f
+end
 
 -- Fill, border and text. One primary button per area: the step that most likely comes next.
 local KINDS={
@@ -374,6 +405,7 @@ end
 -- the column with icon=true. Columns with right=true line up their numbers, and indent keeps text away from them.
 -- A column with a fifth value {label,fn} holds a button in each row, and must come last.
 -- A column with star={on(entry),toggle(entry)} holds a star in each row.
+-- A column with fold holds the arrow of a drop-down: fold(entry) is true while it is open, false while closed, nil without one.
 -- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
 -- its title for every row. open(entry) false hides the box of a row that cannot be checked.
 local HEAD=24
@@ -392,14 +424,13 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             t:SetPoint("TOPLEFT",at,-2);t:SetSize(c[2],HEAD-4)
             local hi=t:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.10)
             t.label=text(t,4+(c.indent or 0),-5,c[2]-8-(c.indent or 0),c[1],"muted",nil,side)
-            t.arrow=t:CreateTexture(nil,"ARTWORK")
-            t.arrow:SetTexture("Interface\\Buttons\\UI-SortArrow");t.arrow:SetSize(9,8);t.arrow:Hide()
+            t.arrow=chevron(t,9);t.arrow:Hide()
             -- On the side the title does not use.
             t.arrow:SetPoint(c.right and "TOPLEFT" or "TOPRIGHT",c.right and 1 or -1,-6)
             t:SetScript("OnClick",function() l.sortBy(i) end)
             hint(t,c[1],function() return {c[4] or "Click to sort.",c[4] and "Click to sort." or nil} end)
             l.heads[i]=t
-        elseif c[1]~="" then text(card,at+4,-7,c[2]-8,c[1],"muted",nil,side) end
+        elseif c[1]~="" then text(card,at+4+(c.icon and 21 or c.indent or 0),-7,c[2]-8-(c.icon and 21 or c.indent or 0),c[1],"muted",nil,side) end
         at=at+c[2]
     end
     if check_ and check_.all then
@@ -430,6 +461,9 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             r.star=star(r,function() if r.entry then c.star.toggle(r.entry);S.refresh() end end)
             if item then S.bindChart(r.star,shown,r) end
         end end
+        for _,c in ipairs(columns) do if c.fold then
+            r.fold=chevron(r,11);r.folded=c.fold
+        end end
         local last=columns[#columns]
         if last[5] then
             r.action=button(r,width-last[2],0,last[2]-2,last[5][1],function() if r.entry then last[5][2](r.entry) end end,"ghost")
@@ -453,6 +487,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
                 local pad=c.icon and 21 or c.indent or 0
                 if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)) end
                 if c.star then r.star:ClearAllPoints();r.star:SetPoint("TOPLEFT",cx-3,-math.floor((tall-21)/2)) end
+                if c.fold then r.fold:ClearAllPoints();r.fold:SetPoint("TOPLEFT",cx+3,-math.floor((tall-11)/2)) end
                 r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
                 cx=cx+c[2]
             end
@@ -491,7 +526,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
         for j,t in pairs(l.heads) do
             t.arrow:SetShown(l.sorted==j)
             t.label:SetFontObject((select(2,S.font(l.sorted==j and "head" or "muted"))))
-            if l.sorted==j then t.arrow:SetTexCoord(0,.5625,l.down and 0 or 1,l.down and 1 or 0) end
+            if l.sorted==j then t.arrow.set(l.down and "down" or "up","head") end
         end
         l.offset=0
         arrange()
@@ -514,7 +549,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
             r.entry=e
             r:SetShown(e~=nil)
             if item and e then
-                S.rebindChart(r,item(e));r.icon.item((item(e)))
+                S.rebindChart(r,item(e));r.icon.item((item(e)));r.icon:SetShown(item(e)~=nil)
                 if r.action then S.rebindChart(r.action,item(e)) end
                 if r.check then S.rebindChart(r.check,item(e)) end
                 if r.star then S.rebindChart(r.star,item(e)) end
@@ -529,6 +564,10 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
                     r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
                 end
                 if r.star then r.star.set(r.starred.on(e)) end
+                if r.fold then
+                    local open=r.folded(e)
+                    r.fold:SetShown(open~=nil);r.fold.set(open and "up" or "down",open and "head" or "muted")
+                end
                 for j,v in ipairs({fill(e)}) do r.cells[j]:SetText(v) end
             end
         end
@@ -557,5 +596,5 @@ end
 local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
 
 S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,round=round,segments=segments,edit=edit,search=search,coins=coins,guarded=guarded,
-    show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,color=color,profit=profit,
+    show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,chevron=chevron,color=color,profit=profit,
     W=W,H=H,TOP=TOP,PAGE=H-TOP,WHITE=WHITE}

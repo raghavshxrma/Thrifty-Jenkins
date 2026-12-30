@@ -307,7 +307,7 @@ function S.post(g)
     local fn=p and A.ConfirmPostItem or A.PostItem
     local ok,confirm=pcall(fn,where,S.set.duration,qty,nil,g.price)
     if not ok then s.posting,s.status=nil,"WoW refused the listing. Check the price and try again.";return S.refresh() end
-    s.posting={copy=g.copy,text=g.text,id=g.id,name=g.name,cost=g.cost,deposit=deposit,price=g.price,qty=qty,at=GetTime(),confirm=not p and confirm or nil}
+    s.posting={copy=g.copy,text=g.text,key=g.key,id=g.id,name=g.name,cost=g.cost,deposit=deposit,price=g.price,qty=qty,at=GetTime(),confirm=not p and confirm or nil}
     s.status=s.posting.confirm and "WoW wants you to confirm this price. Click again to list it." or "Listing "..g.name.."..."
     S.refresh()
 end

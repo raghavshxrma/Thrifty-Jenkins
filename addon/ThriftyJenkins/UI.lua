@@ -1,4 +1,4 @@
--- UI: the window with its tabs, the Deals and Sell pages, and the on-screen button.
+-- UI: the window with its tabs, the Deals, Sell and Undercuts pages, and the on-screen button.
 -- Settings, Chats, History and the market snapshot of one item have their own files.
 local _,S=...
 local U=S.ui
@@ -161,7 +161,7 @@ local function buildDeals(p)
         scan:SetEnabled(running~=nil or S.atAH and #data>0 and not S.bulk and not S.sending)
         if #data>0 then none.set()
         elseif not age then none.set("No prices yet","Run Install.cmd, pick your auction house, then restart WoW.")
-        elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click Reload prices.")
+        elseif age>86400 then none.set("Prices are over a day old","Check that the Thrifty Jenkins service is running, then click the round arrow at the top right to reload them.")
         elseif S.dealsQuery~="" and #S.allDeals()>0 then none.set("No "..(starred and "favorite" or "deal").." matches your search",
             starred and "Only items you starred are searched here." or "Items that your limits hide are not searched.","Clear search",function() search:SetText("");search:ClearFocus() end)
         elseif starred and next(S.db.favorites) then none.set("Your favorites are all crafted gear","Turn on craftable mid or high tier BoE to see them here.","Open limits",adjust)
@@ -304,6 +304,63 @@ local function buildSell(p)
     end
 end
 
+-- Undercuts -------------------------------------------------------------------
+local function buildUndercuts(p)
+    local open={} -- the items whose sellers are shown
+    local function count(n,word) return n.." "..word..(n==1 and "" or "s") end
+    local about=text(p,14,-14,560,"","muted")
+    local auto=U.check(p,W-262,-12,"Scan every minute",120,function(on) S.set.underScan=on;S.refresh() end)
+    local scan=button(p,W-112,-8,102,"",S.scanUndercuts,"primary")
+    hint(scan,"Scan now",function() return {"Looks up every item you have listed and shows who asks less than you.",not S.atAH and "Open the auction house first." or nil} end)
+    local function status(g)
+        if g.rivals[1] then return color("bad",g.sellers==1 and g.rivals[1].seller and "Undercut by "..S.shortName(g.rivals[1].seller) or "Undercut by "..count(g.sellers,"seller")) end
+        if not g.seen or not g.seen.rows then return g.seen and color("warn","Could not be checked") or color("muted",S.under.started and "Checking..." or "Not checked yet") end
+        if g.ties>0 then return color("warn",count(g.ties,"other listing").." at your price") end
+        return color("good",g.lowest and "You are the cheapest" or "Nobody else is selling this")
+    end
+    local list=U.list(p,10,-40,U.PAGE-50,{
+        {"",22,fold=function(e) if e.group or not e.rivals[1] then return nil end return open[e.key] or false end},
+        {"Item",280,icon=true},
+        {"Qty",50,right=true},
+        {"Your price",104,right=true},
+        {"Their price",104,right=true},
+        {"Cheaper by",104,right=true},
+        {"Status",262,indent=20}},
+        function(e)
+            if e.group then
+                local name=e.seller and S.shortName(e.seller) or color("muted",e.sellers and count(e.sellers,"seller") or "WoW does not show this seller")
+                return "",name,tostring(e.qty),"",S.money(e.price),color("bad",S.money(e.group.price-e.price)),
+                    e.seller and S.db.flippers[S.playerKey(e.seller)] and color("muted","Known flipper") or ""
+            end
+            return "",S.colorName(e.id,e.name),tostring(e.qty),color("head",S.money(e.price)),e.lowest and S.money(e.lowest) or "--",
+                e.rivals[1] and color("bad",S.money(e.price-e.lowest)) or "--",status(e)
+        end,
+        function(e) if not e.group and e.rivals[1] then open[e.key]=not open[e.key] or nil end end,
+        function(e) if not e.group then return e.id,e.name end end)
+    local none=U.empty(list.card,170,-150,600)
+    return function()
+        local rows={}
+        local groups,cut=S.undercuts()
+        for _,g in ipairs(groups) do
+            rows[#rows+1]=g
+            for _,r in ipairs(open[g.key] and g.rivals or {}) do r.group=g;rows[#rows+1]=r end
+        end
+        list.update(rows,function(e) return not e.group and open[e.key] and e.rivals[1]~=nil end)
+        local u=S.under
+        local done,total=S.underProgress()
+        local ago=u.last and S.now()-u.last
+        about:SetText(#groups==0 and "" or color(cut>0 and "bad" or "text",cut.." of "..#groups.." undercut")
+            ..color("muted",".  "..(u.started and "Scanning..." or ago and "Checked "..(ago<60 and ago.."s" or S.waitText(ago)).." ago." or "Not checked yet.")
+            ..(not S.atAH and "  Open the auction house to check again." or "")))
+        scan:SetText(u.started and "Scanning "..math.min(done+1,total).."/"..total or "Scan now")
+        scan:SetEnabled(S.atAH and not u.started and #groups>0)
+        auto:SetChecked(S.set.underScan)
+        if #groups>0 then none.set()
+        elseif not S.atAH then none.set("Open the auction house to see your listings","Then this shows who asks less than you for each of them.")
+        else none.set("You have nothing listed","Items you list appear here, with everyone who undercuts them.","Go to Sell",function() S.show("Sell") end) end
+    end
+end
+
 -- Size ----------------------------------------------------------------------
 -- Percent. Never larger than the screen fits, so the setting can always be reached to undo it.
 local MIN_SCALE,MAX_SCALE=50,200
@@ -331,23 +388,24 @@ local TABS={
     {"Deals","Find items to flip and whisper their sellers."},
     {"Chats","Read the replies and agree on a price."},
     {"Sell","List what you bought."},
+    {"Undercuts","See who asks less than you for the items you have listed.",122},
     {"History","Your profit, and every purchase and sale."},
-    {"Settings","Limits, offers, messages and the look of this window."},
 }
+local SETTINGS="Limits, offers, messages and the look of this window."
 local function badge(parent,x,y)
     local b=panel(parent,x,y,20,16,"accent",false)
     b.n=text(b,0,-3,20,"","onAccent",nil,"CENTER")
     function b.set(n) b:SetShown(n>0);b.n:SetText(n>99 and "99" or tostring(n)) end
     return b
 end
-local function tabButton(i,label,about)
-    local last=i==#TABS
+local function tabButton(x,label,about,w)
+    w=w or 98
     local b=CreateFrame("Button",nil,win)
     b.flat=true
-    b:SetPoint("TOPLEFT",last and W-108 or 10+(i-1)*100,-41);b:SetSize(98,32)
+    b:SetPoint("TOPLEFT",x,-41);b:SetSize(w,32)
     local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
-    b.line=U.rect(b,0,-30,98,2,"accent")
-    b.badge=badge(b,74,-8);b.badge:Hide()
+    b.line=U.rect(b,0,-30,w,2,"accent")
+    b.badge=badge(b,w-24,-8);b.badge:Hide()
     function b.pick(on)
         b.line:SetShown(on)
         b:SetNormalFontObject((select(2,S.font(on and "head" or "muted","M"))))
@@ -361,7 +419,8 @@ end
 -- Menus -----------------------------------------------------------------------
 local closeMenu=function() end
 -- Returns the function that opens the menu, or closes the one that is open. entries() returns {label,picked,run} for each line.
-local function dropdown(x,y,w,entries)
+-- arrow is the chevron on the button that opens it.
+local function dropdown(x,y,w,arrow,entries)
     local cover,menu,rows=nil,nil,{}
     return function()
         if cover and cover:IsShown() then return closeMenu() end
@@ -373,6 +432,7 @@ local function dropdown(x,y,w,entries)
             cover=CreateFrame("Button",nil,win)
             cover:SetAllPoints();cover:SetFrameStrata("DIALOG");cover:Hide()
             cover:SetScript("OnClick",function() closeMenu() end)
+            cover:SetScript("OnShow",function() arrow.set("up","head") end);cover:SetScript("OnHide",function() arrow.set("down") end)
             menu=panel(cover,x,y,w,40,"raised","accent",true)
             menu:EnableMouse(true)
         end
@@ -387,20 +447,18 @@ local function dropdown(x,y,w,entries)
         cover:Show()
     end
 end
--- Makes the Deals tab a menu: its arrow opens it, and so does the tab itself when it is already open.
+-- Makes the Deals tab a menu: a click opens the page, and one while it is open shows the menu.
 local function buildDealsMenu(b)
-    local open=dropdown(10,-73,150,function()
+    local label,arrow=b:GetFontString(),U.chevron(b,10)
+    label:ClearAllPoints();label:SetPoint("CENTER",-8,0)
+    arrow:SetPoint("LEFT",label,"RIGHT",6,-1)
+    b.menu=true
+    local open=dropdown(10,-73,150,arrow,function()
         local n=#S.favoriteItems()
         local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
         return {entry("All deals","Deals"),entry("Favorites ("..n..")","Favorites")}
     end)
-    local arrow=CreateFrame("Button",nil,b)
-    arrow:SetPoint("TOPLEFT",76,0);arrow:SetSize(22,30)
-    local hi=arrow:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.10)
-    local t=arrow:CreateTexture(nil,"ARTWORK")
-    t:SetPoint("CENTER",0,0);t:SetSize(9,8);t:SetTexture("Interface\\Buttons\\UI-SortArrow");t:SetTexCoord(0,.5625,0,1)
-    arrow:SetScript("OnClick",open);b.arrow=arrow
-    hint(arrow,"Deals",function() return {"Click to pick all deals or your favorites."} end)
+    hint(b,"Deals",function() return {tab=="Deals" and "Click to pick all deals or your favorites." or "Find items to flip and whisper their sellers. Click again to pick all deals or your favorites."} end)
     b:SetScript("OnClick",function() if tab=="Deals" then open() else S.show("Deals") end end)
 end
 local function build()
@@ -418,24 +476,37 @@ local function build()
     U.rect(win,1,-TOP+1,W-2,1,"line")
     U.icon(win,12,-9,22):SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
     text(win,42,-14,124,"Thrifty Jenkins","head","M")
-    -- The auction houses the service downloads, under the button that shows the current one.
-    win.market=button(win,170,-8,200,"",dropdown(170,-35,200,function()
+    -- In the middle: the auction house and the age of its prices, over a menu of all the houses the service downloads.
+    local wide=350
+    win.market=button(win,(W-wide)/2,-8,wide,"",nil,nil,26)
+    local arrow=U.chevron(win.market,10);arrow:SetPoint("TOPRIGHT",-12,-8)
+    win.market:SetScript("OnClick",dropdown((W-wide)/2,-37,wide,arrow,function()
         local list={}
         for i,key in ipairs(S.markets()) do list[i]={S.marketTitle(key),key==S.market,function() S.useMarket(key) end} end
         return list
     end))
-    hint(win.market,"Auction house",function() return {"Click to switch between the houses your service downloads. Match your realm type and faction."} end)
-    win.dot=win:CreateTexture(nil,"ARTWORK");win.dot:SetPoint("TOPLEFT",382,-17);win.dot:SetSize(6,6)
-    win.age=text(win,394,-15,290)
-    local reload=button(win,W-160,-8,114,"Reload prices",function() (C_UI and C_UI.Reload or ReloadUI)() end)
-    hint(reload,"Reload prices",function() return {"Reloads the interface, because WoW only reads new prices while loading."} end)
-    local x=button(win,W-38,-8,28,"x",function() win:Hide() end,"ghost")
-    hint(x,"Close",function() return {"Offers that are being sent go on."} end)
+    hint(win.market,"Auction house",function() return {"Click to switch between the houses your service downloads. Match your realm type and faction.",
+        "The dot is green while the prices are less than 3 hours old."} end)
+    win.dot=U.light(win.market,14,-9)
+    local function tool(i,symbol,title,fn,tip)
+        local b=U.round(win,W-12-i*34,-7,28,fn,function() return {tip} end)
+        b.set(symbol,"normal",title)
+        return b
+    end
+    tool(3,"reload","Reload prices",function() (C_UI and C_UI.Reload or ReloadUI)() end,"Reloads the interface, because WoW only reads new prices while loading.")
+    local gear=tool(2,"gear","Settings",function() S.show("Settings") end,SETTINGS)
+    function gear.pick(on) gear.set("gear",on and "picked" or "normal","Settings") end
+    tool(1,"close","Close",function() win:Hide() end,"Offers that are being sent go on.")
     pages={}
     -- Tabs first, so they stay above the pages.
-    for i,t in ipairs(TABS) do pages[i]={title=t[1],button=tabButton(i,t[1],t[2])} end
+    local at=10
+    for i,t in ipairs(TABS) do
+        pages[i]={title=t[1],button=tabButton(at,t[1],t[2],t[3])}
+        at=at+(t[3] or 98)+2
+    end
+    pages[#pages+1]={title="Settings",button=gear}
     buildDealsMenu(pages[1].button)
-    for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,S.buildHistory,S.buildSettings}) do
+    for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,buildUndercuts,S.buildHistory,S.buildSettings}) do
         local page=CreateFrame("Frame",nil,win)
         page:SetPoint("TOPLEFT",0,-TOP);page:SetSize(W,U.PAGE);page:Hide()
         pages[i].frame,pages[i].draw=page,make(page)
@@ -472,13 +543,14 @@ function S.draw()
             page.button.pick(page.title==tab)
             if page.title=="Deals" then page.button:SetText(S.dealsView) end
             if page.title=="Chats" then page.button.badge.set(S.unread()) end
+            if page.title=="Undercuts" then page.button.badge.set((select(2,S.undercuts()))) end
         end
-        win.market:SetText(S.marketTitle(S.market))
         local age=S.snapshotAge()
         local role=(S.marketGuess or age and age>3*3600) and "warn" or "good"
         local c=S.theme[role];win.dot:SetColorTexture(c[1],c[2],c[3],1);win.dot:SetShown(S.marketGuess or age~=nil)
-        win.age:SetText(S.marketGuess and color("warn","Is this your realm type? Click to change.")
-            or age and color(role=="warn" and "warn" or "muted","Prices from "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago") or "")
+        local about=S.marketGuess and color("warn","Is this your realm type?")
+            or age and color(role=="warn" and "warn" or "muted","Prices from "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago")
+        win.market:SetText(S.marketTitle(S.market)..(about and color("faint","  •  ")..about or ""))
     end
     if launcher then launcher.badge.set(S.unread()) end
     S.drawToast(win and win:IsShown() and tab=="Chats")

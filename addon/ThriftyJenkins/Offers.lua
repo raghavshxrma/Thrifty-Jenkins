@@ -109,6 +109,7 @@ function S.findSellers(item,amount,plan)
             return
         end
         S.live[item.id]={first=r.first,second=r.second,at=S.now()}
+        S.noteListings(item.id,r)
         S.rerank()
         o.found,o.hidden,o.protected=true,r.hidden,r.protected
         local byKey={}
@@ -169,6 +170,7 @@ local function start(o,row)
     t.resale=q and q.resale or o.amount
     t.max=math.min(math.max(q and q.max or 0,o.amount),row.price)
     t.state,t.was,t.intent,t.counter,t.unread="sending",nil,nil,nil,nil
+    t.gone=nil
     local ok,why=S.whisper(t,S.fill(S.set.msgOffer,t,o.amount))
     if ok then S.db.contacts[t.key]=S.now() else t.state="closed" end
     S.touch(t)
@@ -230,6 +232,7 @@ local function levels(id)
     if class==2 or class==4 then return level,0 end
     return 0,level
 end
+local function plainKey(id,level) return {itemID=id,itemLevel=level,itemSuffix=0,battlePetSpeciesID=0} end
 -- The price of one item for its graph. Unlike the scan this asks for the item itself, which leaves the results of your own
 -- search in the auction house alone. Returns false when it has to be tried again in a moment.
 local FRESH,triedAt=10,{}
@@ -240,9 +243,8 @@ function S.checkPrice(id)
     if live and S.now()-live.at<FRESH or triedAt[id] and now-triedAt[id]<FRESH then return true end
     if S.mixed(S.items[id] or {id=id,name=S.itemInfo(id) or ""}) then return true end
     local level,other=levels(id)
-    local function itemKey(l) return {itemID=id,itemLevel=l,itemSuffix=0,battlePetSpeciesID=0} end
     -- Not loaded yet. Asking for it loads it.
-    local info=C_AuctionHouse.GetItemKeyInfo(itemKey(level))
+    local info=C_AuctionHouse.GetItemKeyInfo(plainKey(id,level))
     if not info then return false end
     if S.plain(info.isCommodity) then return true end
     triedAt[id],S.checking=now,id
@@ -250,7 +252,7 @@ function S.checkPrice(id)
     local function read(r)
         if r and not r.first and other~=level then
             level=other
-            return S.searchKey(itemKey(other),read)
+            return S.searchKey(plainKey(id,other),read)
         end
         S.checking=nil
         if r and r.first and S.live==prices then
@@ -258,9 +260,40 @@ function S.checkPrice(id)
             S.redoRow(id)
         end
     end
-    S.searchKey(itemKey(level),read)
+    S.searchKey(plainKey(id,level),read)
     return true
 end
+-- Whether the sellers of the chats on screen still have their listing up, one item at a time, the open chat first.
+local AGAIN,lookedAt=120,{}
+S.onTick(function(now)
+    if not S.atAH or S.scan or S.bulk or S.sending or S.searching() then return end
+    for _,t in ipairs(S.watched and S.watched() or {}) do
+        local id=t.id
+        if id and not t.external and t.state~="agreed" and not S.isBought(t) and now-(lookedAt[id] or -AGAIN)>=AGAIN
+            and not S.mixed(S.items[id] or {id=id,name=t.name or ""}) and S.itemInfo(id) then
+            local level,other=levels(id)
+            -- Without this the item is not loaded yet. Asking for it loads it, and meanwhile the next one goes first.
+            local info=C_AuctionHouse.GetItemKeyInfo(plainKey(id,level))
+            if info then
+                lookedAt[id]=now
+                -- Stackable items do not show their sellers.
+                if S.plain(info.isCommodity) then return end
+                local function read(r,reason)
+                    -- Something you clicked went first.
+                    if reason=="Replaced" then lookedAt[id]=nil end
+                    if not r then return end
+                    -- Nothing at all can also mean that it is kept under the other level.
+                    if #r.rows==0 and other~=level then
+                        level=other
+                        return S.searchKey(plainKey(id,other),read,true)
+                    end
+                    S.noteListings(id,r)
+                end
+                return S.searchKey(plainKey(id,level),read,true)
+            end
+        end
+    end
+end)
 function S.startScan()
     if S.scan or S.bulk or S.sending or not S.atAH then return end
     local todo={}

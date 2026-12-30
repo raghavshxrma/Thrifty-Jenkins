@@ -86,8 +86,17 @@ function S.oldChats()
     end
     return list
 end
-function S.closeOld()
-    for _,t in ipairs(S.oldChats()) do shut(t) end
+-- Listed chats that lead nowhere: the seller declined or their listing is gone. Pinned and unread ones stay here too.
+function S.deadChats()
+    local list={}
+    for _,t in ipairs(S.threads()) do
+        if S.hasReply(t) and t.state~="closed" and not t.unread and not t.pinned and (t.state=="replied" and S.declined(t) or S.listingSold(t)) then list[#list+1]=t end
+    end
+    return list
+end
+-- Moves these chats to Closed without sending anything.
+function S.closeAll(list)
+    for _,t in ipairs(list) do shut(t) end
     S.refresh()
 end
 -- Copies already promised or bought lately, so you do not take more than the market absorbs.
@@ -170,6 +179,24 @@ end
 function S.declined(t)
     local x=t.id and not t.external and S.askedBefore(t.id,t.seller)
     return x and x.no and true or false
+end
+-- Whether the listing you whispered about is still up. A search of the auction house tells, and so does a seller who says it sold.
+-- t.gone is when it was found missing. WoW does not say why, so it can also have run out or been taken down.
+function S.noteListings(id,r)
+    local up={}
+    for _,x in ipairs(r.rows) do if x.seller then up[S.playerKey(x.seller)]=true end end
+    for _,t in ipairs(S.threads()) do
+        if t.id==id then
+            if up[t.key] then t.gone=nil
+            -- A listing without a readable seller could be theirs.
+            elseif r.hidden==0 and not r.partial then t.gone=t.gone or S.now() end
+        end
+    end
+end
+-- Someone who agreed takes the listing down to sell it to you, so that does not count.
+function S.listingSold(t)
+    local state=t.state=="closed" and t.was or t.state
+    return t.gone and t.id and not t.external and state~="agreed" and state~="bought" and t.intent~="yes" and true or false
 end
 -- For an answer that means no without saying so. Counts like a no they wrote, until it is taken back or they name a price.
 function S.setDeclined(t,on)
@@ -364,17 +391,23 @@ local function overhear(player,text)
     add(r,text,true)
 end
 -- Which of your listings a whisper is about, and the price in it. nil when it does not look like an offer.
+-- about is the item the chat is about so far. Only a link or the name of another listing changes that, never a price that happens to fit.
 local DEAL={"offer%a*","take","sell","buy","buying","wtb","accept","cod","auctions?","ah","listed","listing","price","lower","less","cheaper","discount",
     "deal","interested","pay","give","trade","available"}
 local COMMON={["the"]=true,["and"]=true,["for"]=true,["with"]=true,["your"]=true,["from"]=true}
-function S.readOffer(text)
+function S.readOffer(text,about)
     local mine=S.listings()
-    if not mine[1] then return end
     local s=strip(text):lower():gsub("’","'")
     if has(s,{"wts","selling"}) then return end
-    local linked=tonumber(text:match("|Hitem:(%d+)"))
+    local linked
+    for id,name in text:gmatch("|Hitem:(%d+).-|h%[(.-)%]|h") do
+        id=tonumber(id)
+        for _,l in ipairs(mine) do if l.id==id then return l,S.readPrice(text,l.price) end end
+        -- Not listed, or no longer, but you bought one.
+        linked=linked or {id=id,name=name,cost=S.cost(id,true)}
+    end
     if linked then
-        for _,l in ipairs(mine) do if l.id==linked then return l,S.readPrice(text,l.price) end end
+        if linked.cost then return linked,S.readPrice(text,linked.cost) end
         return
     end
     local dealing=has(s,DEAL)
@@ -384,14 +417,14 @@ function S.readOffer(text)
         for word in l.name:lower():gmatch("%a+") do
             if #word>=3 and not COMMON[word] and has(s,{word}) then n,longest=n+1,math.max(longest,#word) end
         end
-        if n>most then best,most,long=l,n,longest end
+        if n>most or n>0 and n==most and l.id==about then best,most,long=l,n,longest end
     end
     if best then
         local price=S.readPrice(text,best.price)
         -- One short word of the name, like axe, is not enough by itself.
-        if dealing or price or most>1 or long>=6 then return best,price end
+        if (dealing or price) and (not about or about==best.id) or most>1 or long>=6 then return best,price end
     end
-    if not dealing then return end
+    if about or not dealing then return end
     -- No item named: the listing whose price is closest to theirs, or the only item you sell.
     local near,off,offer
     for _,l in ipairs(mine) do
@@ -400,10 +433,37 @@ function S.readOffer(text)
         if share and share>=.4 and share<=1.1 and (not off or math.abs(1-share)<off) then near,off,offer=l,math.abs(1-share),price end
     end
     if near then return near,offer end
-    if not has(s,{"auctions?","ah","listed","listing"}) then return end
+    if not mine[1] or not has(s,{"auctions?","ah","listed","listing"}) then return end
     for _,l in ipairs(mine) do if l.id~=mine[1].id then return end end
     return mine[1]
 end
+local function readItem(t,text)
+    local l,price=S.readOffer(text,t.id or t.about)
+    if l then
+        if t.id~=l.id then t.counter=nil end
+        t.id,t.name,t.ask=l.id,l.name,l.price
+    elseif t.id then price=S.readPrice(text,t.ask or S.cost(t.id,true))
+    -- A link to something that is not yours. What follows is about that.
+    else t.about=tonumber(text:match("|Hitem:(%d+)")) or t.about end
+    t.counter=price or t.counter
+end
+-- Once, for chats that switched to another item because a price happened to fit it.
+S.on("PLAYER_LOGIN",function()
+    S.db.linksRead=S.db.linksRead or {}
+    if S.db.linksRead[S.me] then return end
+    S.db.linksRead[S.me]=true
+    for _,t in ipairs(S.externals()) do
+        local other,same
+        for _,m in ipairs(t.id and t.msgs or {}) do
+            for id in (m.me and "" or m.text):gmatch("|Hitem:(%d+)") do if tonumber(id)==t.id then same=true else other=true end end
+        end
+        if other and not same then
+            local again={}
+            for _,m in ipairs(t.msgs) do if not m.me then readItem(again,m.text) end end
+            t.id,t.name,t.ask,t.counter,t.about=again.id,again.name,again.ask,again.counter,again.about
+        end
+    end
+end)
 -- Someone you made no offer to. The chat gets an item once they talk about one of your auctions.
 local function external(player,text)
     local key=S.playerKey(player)
@@ -416,12 +476,7 @@ local function external(player,text)
     end
     seen(key,true)
     add(t,text)
-    local l,price=S.readOffer(text)
-    if l then
-        if t.id~=l.id then t.counter=nil end
-        t.id,t.name,t.ask=l.id,l.name,l.price
-    elseif t.id then price=S.readPrice(text,t.ask) end
-    t.counter=price or t.counter
+    readItem(t,text)
     t.state,t.was="replied",nil
     t.unread=(tonumber(t.unread) or 0)+1
     if S.set.sound and PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.TELL_MESSAGE or 3081) end
@@ -461,6 +516,7 @@ S.on("CHAT_MSG_WHISPER",function(text,player)
     if t.id and t.state~="agreed" and not S.isBought(t) then answered(t.id,t.key,intent,flag,t.state=="sent") end
     -- A follow-up like "thanks" should not erase a price or a yes that still needs an answer.
     if intent or t.state~="replied" then t.intent,t.counter=intent,price end
+    if intent=="no" and flag then t.gone=S.now() end
     if intent=="stop" then
         S.db.blocked[t.key]=t.seller
         local unread=t.unread

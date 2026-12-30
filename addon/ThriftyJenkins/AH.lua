@@ -27,13 +27,14 @@ end
 local NAME_WAIT,NAME_POLL=2.5,.5
 
 -- Finds every listing of an item. callback(result) or callback(nil,reason).
--- result: rows={{seller,price,qty,own}} cheapest first, hidden, protected, variant, first, second
+-- result: rows={{seller,price,qty,own}} cheapest first, hidden, protected, variant, first, second, and partial if there were too many to read
 function S.searchItem(id,name,callback)
     jobs[#jobs+1]={id=id,name=name,callback=callback,names=true,keys={},seen={},auctions={},index=0,pages=0,phase="browse"}
 end
--- Same, for the exact item in a bag. Used for pricing a sale.
-function S.searchKey(itemKey,callback)
-    jobs[#jobs+1]={id=itemKey.itemID,callback=callback,keys={itemKey},seen={},auctions={},index=1,pages=0,phase="item"}
+-- Same, for one exact item, such as the one in a bag. names waits for the sellers too. stack is true for a stackable item, which
+-- the auction house keeps apart. Its rows can hold several sellers at one price: then sellers is their number, without a name.
+function S.searchKey(itemKey,callback,names,stack)
+    jobs[#jobs+1]={id=itemKey.itemID,callback=callback,names=names and not stack,stack=stack,keys={itemKey},seen={},auctions={},index=1,pages=0,phase="item"}
 end
 -- The lowest ask of up to 100 items at once, without their sellers. callback(prices) with prices[itemID], or callback(nil,reason).
 -- An item that is not listed under exactly the given key is missing from prices.
@@ -53,7 +54,8 @@ function S.searching() return job~=nil or #jobs>0 end
 local function complete()
     local rows,hidden,protected={},0,0
     for _,l in pairs(job.auctions) do
-        for _,name in ipairs(l.sellers) do rows[#rows+1]={seller=name,price=l.price,qty=l.qty,own=l.own} end
+        if job.stack and #l.sellers>1 then rows[#rows+1]={sellers=#l.sellers,price=l.price,qty=l.qty,own=l.own}
+        else for _,name in ipairs(l.sellers) do rows[#rows+1]={seller=name,price=l.price,qty=l.qty,own=l.own} end end
         if #l.sellers==0 then
             rows[#rows+1]={price=l.price,qty=l.qty,own=l.own}
             if not l.own then
@@ -75,7 +77,7 @@ local function complete()
             elseif not second then second=r.price end
         end
     end
-    finish({rows=rows,hidden=hidden,protected=protected,variant=job.variant,first=first,second=second})
+    finish({rows=rows,hidden=hidden,protected=protected,variant=job.variant,first=first,second=second,partial=job.partial})
 end
 
 local function send(fn,...)
@@ -109,6 +111,7 @@ local function readBrowse()
         end
     end
     if not A.HasFullBrowseResults() and job.pages<5 then return wait("moreBrowse") end
+    if not A.HasFullBrowseResults() then job.partial=true end
     if #job.keys==0 then return complete() end
     job.index,job.pages=1,0
     wait("item")
@@ -125,13 +128,22 @@ local function readSellers(r)
     end
     return sellers,protected
 end
+-- The results of the search that is running, for a stackable item or any other.
+local function resultCount(k) if job.stack then return A.GetNumCommoditySearchResults(k.itemID) end return A.GetNumItemSearchResults(k) end
+local function allRead(k) if job.stack then return A.HasFullCommoditySearchResults(k.itemID) end return A.HasFullItemSearchResults(k) end
+local function result(k,i)
+    if not job.stack then
+        local r=A.GetItemSearchResultInfo(k,i)
+        return r,r and S.plain(r.auctionID),r and S.plain(r.buyoutAmount)
+    end
+    local r=A.GetCommoditySearchResultInfo(k.itemID,i)
+    return r,r and i,r and S.plain(r.unitPrice)
+end
 -- Safe to repeat: a later read only adds what an earlier one was missing.
 local function readListings(k)
     local missing=false
-    for i=1,A.GetNumItemSearchResults(k) do
-        local r=A.GetItemSearchResultInfo(k,i)
-        local id=r and S.plain(r.auctionID)
-        local price=r and S.plain(r.buyoutAmount)
+    for i=1,resultCount(k) do
+        local r,id,price=result(k,i)
         if id and price and price>0 then
             local l=job.auctions[id]
             if not l then
@@ -147,13 +159,14 @@ local function readListings(k)
     return missing
 end
 local function nextKey()
+    if not allRead(job.keys[job.index]) then job.partial=true end
     job.index,job.pages,job.nameEnd,job.asked=job.index+1,0,nil,nil
     if job.keys[job.index] then wait("item") else complete() end
 end
 local function readItem()
     local k=job.keys[job.index]
     local missing=readListings(k)
-    if job.phase~="names" and not A.HasFullItemSearchResults(k) and job.pages<5 then return wait("moreItem") end
+    if job.phase~="names" and not allRead(k) and job.pages<5 then return wait("moreItem") end
     if not missing or not job.names then return nextKey() end
     local now=GetTime()
     job.nameEnd=job.nameEnd or now+NAME_WAIT
@@ -203,7 +216,7 @@ S.onTick(function(now)
     elseif phase=="moreItem" then
         job.pages=job.pages+1
         wait("waitItem")
-        send(A.RequestMoreItemSearchResults,job.keys[job.index])
+        if job.stack then send(A.RequestMoreCommoditySearchResults,job.id) else send(A.RequestMoreItemSearchResults,job.keys[job.index]) end
     end
 end)
 
@@ -214,13 +227,16 @@ end
 S.on("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",onBrowse)
 S.on("AUCTION_HOUSE_BROWSE_RESULTS_ADDED",onBrowse)
 local function onItem(k)
-    if job and (job.phase=="waitItem" or job.phase=="names") and key(k)==key(job.keys[job.index]) then readItem() end
+    if job and not job.stack and (job.phase=="waitItem" or job.phase=="names") and key(k)==key(job.keys[job.index]) then readItem() end
 end
 S.on("ITEM_SEARCH_RESULTS_UPDATED",onItem)
 S.on("ITEM_SEARCH_RESULTS_ADDED",onItem)
+local function onStack(id) if job and job.stack and job.phase=="waitItem" and id==job.id then readItem() end end
+S.on("COMMODITY_SEARCH_RESULTS_UPDATED",onStack)
+S.on("COMMODITY_SEARCH_RESULTS_ADDED",onStack)
 
 -- Your own auctions, so that a whisper about one of them is recognized -------------
--- Kept for each character: id, name, price for one, qty and till, when the auction ends.
+-- Kept for each character: id, name, price for one, qty, till, when the auction ends, and key, what the auction house files it under.
 function S.listings()
     local list,now={},S.now()
     for _,l in ipairs(S.db.mine[S.me] or {}) do if l.till>now then list[#list+1]=l end end
@@ -229,7 +245,7 @@ end
 local wantOwned=false
 function S.addListing(p)
     local list=S.listings()
-    table.insert(list,1,{id=p.id,name=p.name,price=p.price,qty=p.qty,till=S.now()+86400})
+    table.insert(list,1,{id=p.id,name=p.name,price=p.price,qty=p.qty,key=p.key,till=S.now()+86400})
     S.db.mine[S.me]=list
     wantOwned=true
 end
@@ -238,6 +254,11 @@ S.onTick(function()
     wantOwned=false
     if A.QueryOwnedAuctions then pcall(A.QueryOwnedAuctions,{}) end
 end)
+-- Also for auctions listed or cancelled in the game's own window.
+local function changed() wantOwned=true end
+S.on("AUCTION_HOUSE_AUCTION_CREATED",changed)
+S.on("AUCTION_CANCELED",changed)
+local function copyKey(k) return {itemID=S.plain(k.itemID),itemLevel=S.plain(k.itemLevel) or 0,itemSuffix=S.plain(k.itemSuffix) or 0,battlePetSpeciesID=S.plain(k.battlePetSpeciesID) or 0} end
 S.on("OWNED_AUCTIONS_UPDATED",function()
     if not A.GetOwnedAuctions then return end
     local list,sold={},Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1
@@ -246,12 +267,114 @@ S.on("OWNED_AUCTIONS_UPDATED",function()
         local link,qty=S.plain(a.itemLink),S.plain(a.quantity) or 1
         if id and S.plain(a.status)~=sold then
             local price=S.plain(a.buyoutAmount) or S.plain(a.bidAmount)
-            list[#list+1]={id=id,name=link and link:match("|h%[(.-)%]|h") or S.itemName(id),price=price and price>0 and price or nil,qty=qty,
+            list[#list+1]={id=id,name=link and link:match("|h%[(.-)%]|h") or S.itemName(id),price=price and price>0 and price or nil,qty=qty,key=copyKey(a.itemKey),
                 till=S.now()+(S.plain(a.timeLeftSeconds) or 86400)}
         end
     end
     S.db.mine[S.me]=list
     S.refresh()
+end)
+
+-- Undercuts: who asks less than you for the items you have listed ------------------
+local EVERY,REST=60,10 -- seconds from one automatic scan to the next, and at least this long after one ends
+local found={}         -- item key text -> {at,rows,failed}, the last look at that item
+-- started while a scan runs, due is when the next one may start, last when the previous one ended.
+S.under={due=0}
+local function canScan() for _,l in ipairs(S.listings()) do if l.key and l.price then return true end end return false end
+-- Items looked at during this scan, and all of them.
+function S.underProgress()
+    local seen,done,total={},0,0
+    for _,l in ipairs(S.listings()) do
+        local text=l.price and key(l.key)
+        if text and not seen[text] then
+            seen[text],total=true,total+1
+            if S.under.started and found[text] and found[text].at>=S.under.started then done=done+1 end
+        end
+    end
+    return done,total
+end
+function S.scanUndercuts()
+    if S.under.started or not S.atAH then return end
+    -- Something may have sold since.
+    wantOwned=true
+    if canScan() then S.under.started=GetTime() end
+    S.refresh()
+end
+-- One entry for each item and price of yours, the undercut ones first: id, name, price, qty, seen (the last look at it), lowest
+-- (what others ask), ties (listings at your price), rivals ({seller,sellers,price,qty} below your price, cheapest first) and
+-- sellers, how many different ones. Also returns how many are undercut.
+function S.undercuts()
+    local cut,rest,by={},{},{}
+    for _,l in ipairs(S.listings()) do
+        local text=l.price and (key(l.key) or tostring(l.id))
+        local name=text and text.."@"..l.price
+        local g=by[name]
+        if g then g.qty=g.qty+l.qty
+        elseif text then
+            g={key=name,id=l.id,name=l.name,price=l.price,qty=l.qty,seen=found[text],ties=0,rivals={},sellers=0}
+            by[name]=g
+            local lines,known={},{}
+            for _,r in ipairs(g.seen and g.seen.rows or {}) do
+                if not r.own then
+                    g.lowest=g.lowest or r.price
+                    if r.price==g.price then g.ties=g.ties+1
+                    elseif r.price<g.price then
+                        local who=r.seller and S.playerKey(r.seller)
+                        local line=who and lines[who..r.price]
+                        if line then line.qty=line.qty+r.qty
+                        else
+                            line={seller=r.seller,sellers=r.sellers,price=r.price,qty=r.qty}
+                            g.rivals[#g.rivals+1]=line
+                            if who then lines[who..r.price]=line end
+                        end
+                        if not who or not known[who] then g.sellers=g.sellers+(r.sellers or 1) end
+                        if who then known[who]=true end
+                    end
+                end
+            end
+            local to=g.rivals[1] and cut or rest
+            to[#to+1]=g
+        end
+    end
+    local n=#cut
+    for _,g in ipairs(rest) do cut[#cut+1]=g end
+    return cut,n
+end
+S.onTick(function(now)
+    local u=S.under
+    if not S.atAH then u.started=nil;return end
+    if not u.started then
+        if S.set.underScan and now>=u.due and S.window and S.window:IsShown() and canScan() then u.started=now;S.refresh() end
+        return
+    end
+    -- What you clicked goes first.
+    if S.scan or S.bulk or S.sending or S.sale.posting or S.searching() then return end
+    local l,info
+    for _,x in ipairs(S.listings()) do
+        local text=x.price and key(x.key)
+        if text and not (found[text] and found[text].at>=u.started) then
+            l,info=l or x,A.GetItemKeyInfo(x.key)
+            if info then l=x;break end
+        end
+    end
+    if not l then
+        u.due,u.last,u.started=math.max(u.started+EVERY,now+REST),S.now(),nil
+        return S.refresh()
+    end
+    local text=key(l.key)
+    if not info then
+        -- Not loaded yet. Asking for it loads it.
+        if now-u.started>15 then found[text]={at=now,rows=found[text] and found[text].rows,failed="WoW did not load this item."} end
+        return
+    end
+    S.searchKey(l.key,function(r,reason)
+        if reason=="Replaced" or not S.atAH then return end
+        if not r then found[text]={at=GetTime(),rows=found[text] and found[text].rows,failed=reason};return end
+        found[text]={at=GetTime(),rows=r.rows}
+        -- Yours is not among them, so it sold or ran out.
+        for _,x in ipairs(r.rows) do if x.own then return end end
+        wantOwned=true
+    end,true,S.plain(info.isCommodity) and true or nil)
 end)
 
 -- The game and bag addons open the bags together with the auction house, some of them a frame later. So for a moment

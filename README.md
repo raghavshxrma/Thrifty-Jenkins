@@ -21,8 +21,9 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
 | Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. |
+| Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. |
 | History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. **Sales by item** adds them up: copies sold, average profit on each and total profit. |
-| Settings | Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
+| Settings | The cogwheel at the top right. Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
@@ -38,7 +39,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - **Craftable mid tier BoE** and **Craftable high tier BoE** below them do the same for rare and epic gear that a profession can make. While they
   are off, that gear never shows up in Deals or Favorites, not even a good deal. Starred items stay saved and come back when you turn them on.
   Gear counts as crafted if the item lists say so or if its recipe is on the auction house.
-- Click the star in front of an item to add it to your favorites. The arrow on the **Deals** tab switches between all deals and **Favorites**, which
+- Click the star in front of an item to add it to your favorites. Click the **Deals** tab while it is open to switch between all deals and **Favorites**, which
   shows every starred item whatever your limits. All of them can be checked, and **Whisper checked items** then ignores your limits and your gold too.
   It only skips favorites without an offer and those that would lose money. Favorites are shared by all your characters on the account.
 - Click a column title to sort. Click again to reverse, and a third time for the usual order.
@@ -52,7 +53,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   each sale price, the units sold, and the units listed. The bottom line has the last sale and the profit at the ask and at your offer. Sales are
   estimates. Dots of items that sell a lot are averages of 3 hours, and the highest few prices may be cut off at the top.
 - At the auction house, resting on an item in a list for a moment also checks its lowest ask right then, and updates its row. The hours in the
-  charts come with the downloaded prices, so they change after **Reload prices**. Stackable items and items with random suffixes are not checked.
+  charts come with the downloaded prices, so they change after a reload. Stackable items and items with random suffixes are not checked.
 - The graph opens to the left of the window, or away from the row under your cursor when there is no room beside the window. An item whose
   history the service has not downloaded yet shows its lowest asks of the last 24 hours instead. At the auction house
   it also appears beside item tooltips, bags included. It can be turned off in Settings.
@@ -76,7 +77,8 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - **Close my bags when the auction house opens** in Settings, General, closes the bags that WoW, BetterBags or EllesmereUI open with it. It is off
   by default. You can open them again yourself.
 - The small coin button on screen opens the window on Chats, and closes it again. Drag it anywhere; it stays there. Hide or show it in Settings.
-- WoW only reads addon files while loading. New prices appear after **Reload prices** or a login.
+- WoW only reads addon files while loading. New prices appear after a login, or after a click on the round arrow at the top
+  right. The auction house and the age of its prices are in the middle at the top. Click there to switch to another house.
 - The checkbox above the list checks or unchecks every deal, also those you have to scroll to. **Whisper checked items** then works through
   them, best deals first, using live prices. It never offers more than the list showed when you clicked, and skips items that are no longer a
   good deal. Keep the auction house open. If you stop it, the items it has not finished stay checked.
@@ -88,6 +90,10 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   not affected. It is lifted when they name a price without a no, or say yes to a new offer. You can still make one from Chats. Someone
   who answers that the item is already sold is not skipped.
 - Empty the three price boxes on the Sell tab to go back to the suggested price. Tab moves to the next box.
+- **Undercuts** lists the auctions of your character, the undercut ones first. Click one to open the sellers below it, each with their price and how
+  much less that is. The number on the tab is how many are undercut. At the auction house it is checked again every minute while the window is open, on any
+  tab, and right away with **Scan now**. Untick **Scan every minute** to only scan by hand. Items are looked up one at a time, so many listings take a
+  moment, and whatever you click goes first. Listings of your other characters do not count as undercuts.
 - Whispers go out 2 seconds apart, once per seller every 6 hours. Change the 6 hours with **Whisper cooldown** in Settings, for
   example `30m`, `12h` or `0` for no wait. Offline sellers can be retried.
 - When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.
@@ -95,16 +101,21 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - Chats lists only sellers who have replied. Offers without a reply stay out of the list, also when you search.
 - **External** in Chats is for everyone who whispers you without an offer from you, about one of your auctions or anything else. When a whisper
   links or names an item you have listed, or offers a price close to one of your listings, the chat is marked **Buyer** and shows your price,
-  what the auction house would pay you after its cut, their offer, what you paid and your profit. Your auctions are read when you open the
+  what the auction house would pay you after its cut, their offer, what you paid and your profit. The chat stays with that item until they
+  link or name another one. A link to something you bought but have not listed works too, without a listing price. Your auctions are read when you open the
   auction house. These chats are also under **All**. Block someone to keep them out.
 - The dot beside a seller's name, in the list and in the chat, is green while they are online and gray when they are not or it is not known. It is
   checked every 15 seconds for the chats on screen. For that the addon sends them a tiny addon message, which players do not see, and WoW
   answers if they are offline. That answer is kept out of your chat window.
 - Their zone comes from a `/who` lookup. WoW allows that only after a click, one every few seconds, so it cannot update by itself: any click on the
   Chats page looks up the next chat on screen whose zone is older than 15 seconds, the open one first. Click the zone to look again at once.
+- **Listing sold** in orange replaces the prices above a chat, and the last message in the list, once the seller's listing is gone from the auction
+  house or they say it sold. The chats on screen are checked every 2 minutes while the auction house and the Chats page are open, and clicking
+  an item in Deals checks its sellers too. WoW does not say why a listing is gone, so it can also have expired or been taken down. Unread messages are shown first. Deals you
+  agreed on and sellers who said yes keep their prices, because they may have taken it down for you.
 - When a seller says yes or names a price, a bar above the messages has a button to accept or counter. Warnings about COD mail show there too.
-- Close a chat with the x on its row, or **Close old chats** for everything without activity for 24 hours. Nothing is sent.
-  Unread replies, agreed deals and pinned chats stay open. **Closed** below the list shows your closed chats, where you can reopen them, and a new reply brings one back.
+- Close a chat with the x on its row. **Clean up** below the list closes every chat marked Declined or Listing sold, and **Close old** everything
+  without activity for 24 hours. Nothing is sent. Unread replies, agreed deals and pinned chats stay open. **Closed** below the list shows your closed chats, where you can reopen them, and a new reply brings one back.
 - The round buttons above a chat are, from left to right: declined, pin, known flipper, invite to group, close or reopen, and block. Hover over
   one to see what it does. A button that is on has a colored ring.
 - The thumb down marks a seller as **Declined** when their answer means no without saying so. It counts like a written no: they are skipped for that

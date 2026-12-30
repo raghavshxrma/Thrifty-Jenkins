@@ -219,13 +219,18 @@ function S.buildMessenger(p)
         S.bindChart(r,function() if r.thread then return r.thread.id,r.thread.name end end)
         rows[i]=r
     end
-    -- Only there while there is something to tidy up.
-    local archive=button(side,LEFT+153,-498,94,"",function() filter,offset=filter==CLOSED and 1 or CLOSED,0;locate();S.refresh() end,nil,22)
-    hint(archive,"Closed chats",function() return {filter==CLOSED and "Click to go back to all chats." or "Shows the chats you closed. Open one to reopen it."} end)
-    local sweep=button(side,LEFT,-498,149,"",function()
-        S.closeOld()
+    local function tidy(list)
+        S.closeAll(list)
         if current and current.state=="closed" then current,problem=nil,nil end
-    end,nil,22)
+        S.refresh()
+    end
+    local clean=button(side,LEFT,-498,121,"",function() tidy(S.deadChats()) end,nil,22)
+    hint(clean,"Clean up",function() return {"Moves every chat marked Declined or Listing sold to Closed, without sending anything.",
+        "Unread replies and pinned chats stay open. A new reply brings a chat back."} end)
+    local archive=button(side,LEFT+126,-498,121,"",function() filter,offset=filter==CLOSED and 1 or CLOSED,0;locate();S.refresh() end,nil,22)
+    hint(archive,"Closed chats",function() return {filter==CLOSED and "Click to go back to all chats." or "Shows the chats you closed. Open one to reopen it."} end)
+    -- Only there while there are old chats.
+    local sweep=button(side,LEFT+84,-498,79,"",function() tidy(S.oldChats()) end,nil,22)
     hint(sweep,"Close old chats",function() return {"Closes every chat with no activity for 24 hours, without sending anything.",
         "Unread replies, agreed deals and pinned chats stay open."} end)
     local noneLeft=para(area,16,-20,230,90,"","muted",nil,"CENTER")
@@ -284,6 +289,12 @@ function S.buildMessenger(p)
     for i,c in ipairs(SELLER) do
         prices[i]=ui.stat(card,236+(i-1)*86,-9,84,c[1],c[2])
     end
+    -- Takes the place of the prices once their listing is gone.
+    local gone=CreateFrame("Frame",nil,card)
+    gone:SetPoint("TOPLEFT",236,-9);gone:SetSize(WIDE-246,34);gone:EnableMouse(true)
+    text(gone,0,-9,WIDE-246,"Listing sold","warn","L")
+    hint(gone,"Listing sold",function() return {"Their listing is no longer on the auction house, or they told you it sold. WoW does not say why a listing is gone, so it can also have expired or been taken down.",
+        "Checked every 2 minutes while the auction house and this page are open. The prices come back if they list it again."} end)
 
     local talk=conversation(body,RIGHT,-106,WIDE,VIEW,BUBBLE,function(e) act(function() return S.retry(current,e) end) end)
 
@@ -340,8 +351,10 @@ function S.buildMessenger(p)
         local old=filter==1 and query=="" and #S.oldChats() or 0
         local fit=#rows
         sweep:SetShown(old>0)
-        archive:ClearAllPoints();archive:SetPoint("TOPLEFT",old>0 and LEFT+153 or LEFT,-498);archive:SetWidth(old>0 and 94 or 247)
-        sweep:SetText("Close "..old.." old chat"..(old==1 and "" or "s"))
+        local dead=#S.deadChats()
+        clean:SetWidth(old>0 and 79 or 121);clean:SetText(dead>0 and "Clean up ("..dead..")" or "Clean up");clean:SetEnabled(dead>0)
+        archive:ClearAllPoints();archive:SetPoint("TOPLEFT",old>0 and LEFT+168 or LEFT+126,-498);archive:SetWidth(old>0 and 79 or 121)
+        sweep:SetText("Close "..old.." old")
         offset=math.max(0,math.min(offset,#shown-fit))
         bar.set(offset,fit,#shown)
         for i,r in ipairs(rows) do
@@ -358,7 +371,7 @@ function S.buildMessenger(p)
                 r.time:SetText(when(t.at or S.now()))
                 r.light.set(S.online(t));r.place:SetText(placeText(t,"Location unknown"))
                 r.item:SetText(color(role,label).."  "..itemText(t))
-                r.last:SetText(lastLine(t))
+                r.last:SetText(S.listingSold(t) and not t.unread and color("warn","Listing sold") or lastLine(t))
                 r.close:SetShown(t.state~="closed")
                 r.badge:SetShown(t.unread and true or false)
                 r.badge.n:SetText(tostring(tonumber(t.unread) or 1))
@@ -403,7 +416,9 @@ function S.buildMessenger(p)
         if t.state=="closed" then done.set("reopen","normal","Reopen") else done.set("close","normal","Close chat") end
         cardIcon.item(t.id,LETTER);cardItem:SetText(itemText(t))
         plain:SetShown(not t.id)
-        for _,f in ipairs(prices) do f:SetShown(t.id~=nil) end
+        local sold=S.listingSold(t)
+        gone:SetShown(sold)
+        for _,f in ipairs(prices) do f:SetShown(t.id~=nil and not sold) end
         decline:SetShown(not t.external)
         for i,c in ipairs(t.external and BUYER or SELLER) do prices[i].title:SetText(c[1]);prices[i].tip=c[2] end
         local gain=not t.external and S.net(t.resale)-t.offer

@@ -134,7 +134,7 @@ function S.buildMarketPage(parent,top)
             ..(averaged and "Latest hourly avg." or several and "Latest price group" or "Latest est. sale").."   "
             ..color("sold",latest and latest[1].." each   "..latest[3] or "--"))
         note:SetText(S.itemPage(id) and "Hover over the sales bars for prices and units."
-            or color("warn","Listings and separate sale prices are not downloaded yet.").." The market service adds them for the busiest deals first. Click Reload prices later.")
+            or color("warn","Listings and separate sale prices are not downloaded yet.").." The market service adds them for the busiest deals first. Reload the prices later.")
         pick(true)
         p:Show()
         graph(id,c.item.name)
