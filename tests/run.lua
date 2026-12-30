@@ -827,8 +827,12 @@ do
     partner=nil;fire("TRADE_SHOW");step(.3);check("no name yet",not w:IsShown());partner,surname="Avilla","Holyblade";step(1);check("a late name still opens it",w:IsShown());fire("TRADE_CLOSED");step(.3)
     S.lots()[1].from="Avilla-Holyblade";fire("PLAYER_LOGIN");check("old purchases are repaired",S.lots()[1].from=="Avilla Holyblade")
     -- Many whispers without an answer do not push out a chat with one.
-    for i=1,130 do S.touch({key="q"..i.."-",seller="Q"..i,id=100,state="sent",msgs={{me=true,text="hi",at=S.now()}}}) end
-    check("chats with a reply are kept",#list==100 and S.thread("Avilla Holyblade")==avilla and S.thread("Q130")~=nil and S.thread("Q1")==nil,#list)
+    for i=1,530 do S.touch({key="q"..i.."-",seller="Q"..i,id=100,state="sent",msgs={{me=true,text="hi",at=S.now()}}}) end
+    check("chats with a reply are kept",#list==501 and S.thread("Avilla Holyblade")==avilla and S.thread("Q530")~=nil and S.thread("Q31")~=nil and S.thread("Q30")==nil,#list)
+    -- And many answered chats do not push out an offer that waits.
+    for i=1,230 do S.touch({key="r"..i.."-",seller="R"..i,id=100,state=i==40 and "closed" or "replied",msgs={{text="hi",at=S.now()}}}) end
+    check("offers waiting for a reply are kept",#list==700 and S.thread("Q31")~=nil and S.thread("R230")~=nil and S.thread("R1")==nil,#list)
+    check("closed chats go first",S.thread("R40")==nil and S.thread("R30")~=nil and S.thread("R29")==nil)
     GetRealmName,GetNormalizedRealmName,partner,surname=realm,normal,"Bob",nil
     for i=#list,1,-1 do list[i]=nil end;for i,t in ipairs(saved) do list[i]=t end
     local now=S.lots();for i=#now,1,-1 do now[i]=nil end;for i,l in ipairs(lots) do now[i]=l end
@@ -886,10 +890,10 @@ do
         -- A full list drops the oldest that is not pinned.
         local keep={};for i,t in ipairs(list) do keep[i]=t end
         for i=#list,1,-1 do list[i]=nil end
-        for i=1,100 do new("Many"..i,"sent",60) end;list[100]=b
-        local last=list[99];S.touch(new("Extra","sent",0))
+        for i=1,200 do new("Many"..i,"sent",60) end;list[200]=b
+        local last=list[199];S.touch(new("Extra","sent",0))
         local has={};for _,t in ipairs(list) do has[t]=true end
-        check("a full list keeps pinned chats",#list==100 and has[b] and not has[last])
+        check("a full list keeps pinned chats",#list==200 and has[b] and not has[last])
         for i=#list,1,-1 do list[i]=nil end;for i,t in ipairs(keep) do list[i]=t end
         S.refresh();step(.2)
     end
@@ -1014,6 +1018,60 @@ do
     C_AuctionHouse.SendSearchQuery,books[100],S.db.contacts,S.atAH,S.offer=real,keep,contacts,at,nil
     for i=#threads,1,-1 do threads[i]=nil end;for i,t in ipairs(saved) do threads[i]=t end
     S.showThread(saved[1]);step(.2)
+end
+
+-- Replies to an offer whose chat is gone ------------------------------------------
+do
+    local list,threads=S.externals(),S.threads()
+    local asked,mine,lots,contacts=S.db.asked,S.db.mine[S.me],S.db.lots[S.me],S.db.contacts
+    local savedE,savedT={},{};for i,t in ipairs(list) do savedE[i]=t end;for i,t in ipairs(threads) do savedT[i]=t end
+    local function clear() for i=#list,1,-1 do list[i]=nil end;for i=#threads,1,-1 do threads[i]=nil end end
+    local function key(name) return S.playerKey(name) end
+    local function says(name,text) fire("CHAT_MSG_WHISPER",text,name.."-TestRealm");step(.2) end
+    local function sell(id,price) S.db.mine[S.me]=id and {{id=id,name=names[id],price=price,qty=1,till=S.now()+9000}} or {} end
+    local function offer(name,x) x.at,x.offer=S.now()-(x.ago or 240),x.offer or 800000;x.ago=nil;S.db.asked[x.id or 100]=S.db.asked[x.id or 100] or {};S.db.asked[x.id or 100][key(name)]=x;x.id=nil end
+    clear();S.db.asked,S.db.lots[S.me]={},{};sell()
+    offer("Dude",{ask=1000000,me=S.me});says("Dude","95g")
+    local t=S.thread("Dude")
+    check("the item and your price come back",t and not t.external and #list==0 and t.id==100 and t.name==names[100] and t.offer==800000 and t.ask==1000000 and t.state=="replied" and t.intent=="price" and t.counter==950000)
+    check("with the limit and the next step",t.resale>0 and t.max>=t.offer and t.max<=t.ask and S.suggest(t)~=nil and S.followUps(t)~=nil)
+    click("Chats");S.showThread(t);step(.2);check("the chat shows them",visible("Not about one of your auctions")==nil and visible("Their listing")~=nil and visible("80g")~=nil)
+    -- Saved before their price was remembered.
+    offer("Old",{});says("Old","no thanks");t=S.thread("Old");S.showThread(t);step(.2)
+    check("works without their price",t and t.ask==nil and t.offer==800000 and S.declined(t) and S.stateLabel(t)=="Declined")
+    S.noteListings(100,{rows={{seller="Old-TestRealm",price=990000},{seller="Old-TestRealm",price=1200000}},hidden=0});check("the auction house tells it",t.ask==990000)
+    offer("Week",{ago=8*86400});says("Week","hi");check("not after a week",S.thread("Week")==nil and list[1].seller=="Week-TestRealm")
+    offer("Alt",{me="other"});says("Alt","hi");check("not for another character",S.thread("Alt")==nil)
+    offer("Off",{offline=true});says("Off","hi");check("not if it never arrived",S.thread("Off")==nil)
+    S.db.blocked[key("Bad")]="Bad";offer("Bad",{});says("Bad","hi");check("not for blocked players",S.thread("Bad")==nil and #list==3);S.db.blocked[key("Bad")]=nil
+    offer("Two",{id=101,ago=600,offer=300000});offer("Two",{ago=60});says("Two","ok");check("the last offer counts",S.thread("Two").id==100 and S.thread("Two").intent=="yes")
+    -- They can also want something of yours.
+    sell(102,5000000)
+    offer("Buy",{});says("Buy","450g for "..itemLink(102).."?");check("a buyer of your auction stays one",S.thread("Buy")==nil and list[1].id==102 and list[1].external)
+    offer("Buy2",{});says("Buy2","is the "..names[102]:lower().." for sale? 450g");check("also by name",S.thread("Buy2")==nil and list[1].id==102)
+    offer("Vague",{});says("Vague","90g, saving for an axe");check("one short word is not enough",S.thread("Vague").id==100);table.remove(threads,1)
+    says("Buy2","460g then");check("and in the next message",S.thread("Buy2")==nil and list[1].counter==4600000)
+    offer("Both",{});says("Both","90g for the libram");check("naming your offer's item is an answer",S.thread("Both").id==100)
+    local buyer=list[1];buyer.at=S.now()-900;offer("Buy2",{});says("Buy2","85g ok?");check("a later offer to a buyer is a chat of its own",S.thread("Buy2").id==100 and buyer.id==102 and buyer.external)
+    -- What you typed in the normal chat meanwhile is there too.
+    offer("Typed",{});fire("CHAT_MSG_WHISPER_INFORM","still there?","Typed-TestRealm");says("Typed","yes");t=S.thread("Typed");check("your own whispers come along",t and #t.msgs==2 and t.msgs[1].me and t.id==100)
+    -- Chats that lost their offer already are repaired at login.
+    clear();S.db.asked={};sell()
+    local now=S.now()
+    local function lost(name,state,...) local x={key=key(name),seller=name.."-TestRealm",external=true,state=state,at=now-10,msgs={}}
+        for i,m in ipairs({...}) do x.msgs[i]={text=m:gsub("^> ",""),me=m:find("^> ") and true or nil,at=now-100+i} end list[#list+1]=x return x end
+    local bought,price,shut,friend=lost("Dartok","replied","I'd do like 95g","> 90g?","Ok. I'm in Strath right now","call it 20 minutes","> take care!"),lost("Dude","replied","95"),lost("Shut","closed","no ty"),lost("Friend","replied","hey")
+    bought.pinned,price.unread,price.at=true,1,now-5
+    for _,n in ipairs({"Dartok","Dude","Shut"}) do offer(n,{}) end
+    S.db.lots[S.me]={{id=100,name=names[100],cost=950000,qty=1,at=now-20,from="Dartok-TestRealm"}}
+    fire("PLAYER_LOGIN");step(.2)
+    check("lost chats are repaired",#list==1 and list[1]==friend and friend.external and #threads==3 and threads[1]==price and price.id==100 and price.state=="replied" and price.counter==950000 and price.unread==1 and not price.external)
+    check("a purchase since then counts",bought.id==100 and bought.state=="bought" and bought.offer==950000 and bought.pinned and #bought.msgs==5)
+    check("closed ones stay closed",shut.state=="closed" and shut.was=="replied" and shut.id==100 and S.declined(shut))
+    fire("PLAYER_LOGIN");check("once is enough",#list==1 and #threads==3)
+    S.showThread(bought);step(.2);S.showThread(price);step(.2);if SHOT then drawPage(SHOT("restored")) end
+    clear();for i,t in ipairs(savedE) do list[i]=t end;for i,t in ipairs(savedT) do threads[i]=t end
+    S.db.asked,S.db.mine[S.me],S.db.lots[S.me],S.db.contacts=asked,mine,lots,contacts;S.showThread(savedT[1]);step(.2)
 end
 
 -- Buyers of your auctions ---------------------------------------------------------
@@ -1189,6 +1247,16 @@ do
     row(names[100]).script.OnClick(row(names[100]));step(.2)
     check("a click opens the sellers",cell("Bob",5)=="95g" and cell("Bob",6)=="5g" and cell("Bob",3)=="2" and cell("Cheap",7)=="Known flipper" and row("WoW does not show this seller")~=nil and row("Rich")==nil)
     check("sellers have no icon",not row("Bob").icon:IsShown() and row(names[100]).icon:IsShown())
+    row(names[101]).script.OnClick(row(names[101]));step(.2);check("so do those at your price",cell("Twin",5)=="40g" and cell("Twin",6)=="Same price" and cell(names[101],6)=="--" and row("MyAlt")==nil,cell("Twin",6));row(names[101]).script.OnClick(row(names[101]))
+    do -- Undercut and matched at once.
+        local l={listing(21,102,4999999,"Kriz"),listing(22,102,5000000,"Tie"),listing(23,102,5000000,"Tie"),listing(24,102,5000000,"Tie2"),listing(25,102,5009999,"More")}
+        local was=books[102];books[102]={was[1]};for _,x in ipairs(l) do table.insert(books[102],x) end
+        click("Scan now");run();local g;for _,x in ipairs(S.undercuts()) do if x.id==102 then g=x end end
+        check("both are counted apart",g.sellers==1 and g.ties==3 and #g.rivals==3 and cell(names[102],7)=="Undercut by 1 seller, 3 at your price" and cell(names[102],6)=="1c" and badge()=="3",cell(names[102],7))
+        row(names[102]).script.OnClick(row(names[102]));step(.2);check("and all of them are listed",cell("Kriz",6)=="1c" and cell("Tie",3)=="2" and cell("Tie",6)=="Same price" and cell("Tie2",6)=="Same price" and row("More")==nil)
+        if SHOT then drawPage(SHOT("undercut-ties")) end
+        row(names[102]).script.OnClick(row(names[102]));books[102]=was;click("Scan now");run();for i=#sent,6,-1 do sent[i]=nil end;step(.2)
+    end
     row(names[205]).script.OnClick(row(names[205]));step(.2);check("several can be open",row("Bob")~=nil and row("2 sellers")~=nil)
     if SHOT then drawPage(SHOT("undercuts")) end
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end;GameTooltip:Hide()

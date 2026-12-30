@@ -35,23 +35,36 @@ function S.allChats()
     end
     return list
 end
--- Newest activity first. Keeps 100 conversations: the oldest go first, those without a reply before all others and
--- pinned ones last.
+-- Newest activity first. Chats with a reply and offers still waiting for one have a limit each, so a long day of whispers
+-- never costs you the offer someone is about to answer. The oldest go first: closed chats before open ones, pinned ones last.
+local ANSWERED,WAITING=200,500
+local function trim(list)
+    local answered,waiting=0,0
+    for _,t in ipairs(list) do if S.hasReply(t) then answered=answered+1 else waiting=waiting+1 end end
+    while waiting>WAITING do
+        for i=#list,1,-1 do if not S.hasReply(list[i]) then table.remove(list,i);break end end
+        waiting=waiting-1
+    end
+    while answered>ANSWERED do
+        local closed,open,last
+        for i=#list,2,-1 do
+            local t=list[i]
+            if S.hasReply(t) then
+                last=last or i
+                if not t.pinned then open=open or i end
+                if t.state=="closed" then closed=i;break end
+            end
+        end
+        table.remove(list,closed or open or last)
+        answered=answered-1
+    end
+end
 function S.touch(t)
     local list=t.external and S.externals() or S.threads()
     for i,x in ipairs(list) do if x==t then table.remove(list,i);break end end
     t.at=S.now()
     table.insert(list,1,t)
-    while #list>100 do
-        local at,quiet
-        for i=#list,2,-1 do
-            if not list[i].pinned then
-                at=at or i
-                if not S.hasReply(list[i]) then quiet=i;break end
-            end
-        end
-        table.remove(list,quiet or at or #list)
-    end
+    trim(list)
     S.refresh()
 end
 function S.unread()
@@ -155,11 +168,12 @@ end
 -- Who was whispered about which item --------------------------------------------
 -- Kept apart from the chats, because a chat only knows the last item and old chats are dropped.
 local KEEP=90*86400
-local function remember(id,key,at,offer,offline)
-    local asked=S.db.asked
+-- me is the character that whispered. With it and the prices, a chat that was dropped can be put back.
+local function remember(id,t,at,me,offline)
+    local asked,same=S.db.asked,id==t.id
     asked[id]=asked[id] or {}
-    local last=asked[id][key]
-    asked[id][key]={at=at,offer=offer,offline=offline,no=last and last.no}
+    local last=asked[id][t.key]
+    asked[id][t.key]={at=at,offer=same and t.offer or nil,ask=same and t.ask or nil,me=me,offline=offline,no=last and last.no}
 end
 -- A no, also one with a higher price, holds for that item until the seller only names a price or says yes to a new offer. "ok" after your "no worries" is no yes.
 -- Someone who sold theirs did not refuse.
@@ -169,7 +183,7 @@ local function answered(id,key,intent,flag,offered)
     if intent=="stop" or intent=="no" and not flag or intent=="price" and flag then x.no=x.offer or true
     elseif intent=="price" or intent=="yes" and offered then x.no=nil end
 end
--- The last whisper to this seller about this item, or nil: at, offer (can be unknown), offline if it did not reach them,
+-- The last whisper to this seller about this item, or nil: at, offer and ask (can be unknown), me, offline if it did not reach them,
 -- and no if they declined: the price they said no to, or true if that is unknown.
 function S.askedBefore(id,seller)
     local item=S.db.asked[id]
@@ -184,10 +198,11 @@ end
 -- t.gone is when it was found missing. WoW does not say why, so it can also have run out or been taken down.
 function S.noteListings(id,r)
     local up={}
-    for _,x in ipairs(r.rows) do if x.seller then up[S.playerKey(x.seller)]=true end end
+    -- Rows arrive cheapest first.
+    for _,x in ipairs(r.rows) do if x.seller then local k=S.playerKey(x.seller);up[k]=up[k] or x.price end end
     for _,t in ipairs(S.threads()) do
         if t.id==id then
-            if up[t.key] then t.gone=nil
+            if up[t.key] then t.gone,t.ask=nil,t.ask or up[t.key]
             -- A listing without a readable seller could be theirs.
             elseif r.hidden==0 and not r.partial then t.gone=t.gone or S.now() end
         end
@@ -201,7 +216,7 @@ end
 -- For an answer that means no without saying so. Counts like a no they wrote, until it is taken back or they name a price.
 function S.setDeclined(t,on)
     if not t.id then return end
-    if on and not S.askedBefore(t.id,t.seller) then remember(t.id,t.key,t.at or S.now(),t.offer) end
+    if on and not S.askedBefore(t.id,t.seller) then remember(t.id,t,t.at or S.now(),S.me) end
     local x=S.askedBefore(t.id,t.seller)
     if x then x.no=on and (t.offer or x.offer or true) or nil end
     -- A deal that fell through is no longer promised to you.
@@ -220,11 +235,11 @@ S.on("PLAYER_LOGIN",function()
     if not S.db.asked then
         -- The first time, read it from the saved chats. Offers contain the link of their item.
         S.db.asked={}
-        for _,threads in pairs(S.db.chats) do for _,t in ipairs(threads) do
+        for me,threads in pairs(S.db.chats) do for _,t in ipairs(threads) do
             local id
             for _,m in ipairs(t.msgs) do if m.me then
                 id=tonumber(m.text:match("|Hitem:(%d+)")) or id or t.id
-                if id then remember(id,t.key,m.at,id==t.id and t.offer or nil) end
+                if id then remember(id,t,m.at,me) end
             end end
         end end
     end
@@ -300,9 +315,9 @@ S.on("PLAYER_LOGIN",function()
     end
 end)
 S.onTick(function()
-    for _,t in ipairs(S.allChats()) do
+    for _,list in ipairs({S.threads(),S.externals()}) do for _,t in ipairs(list) do
         if t.pendingAt and S.now()-t.pendingAt>15 then t.pendingAt=nil;settle(t,"Not confirmed");S.refresh() end
-    end
+    end end
 end)
 
 local function systemPattern(text)
@@ -395,6 +410,14 @@ end
 local DEAL={"offer%a*","take","sell","buy","buying","wtb","accept","cod","auctions?","ah","listed","listing","price","lower","less","cheaper","discount",
     "deal","interested","pay","give","trade","available"}
 local COMMON={["the"]=true,["and"]=true,["for"]=true,["with"]=true,["your"]=true,["from"]=true}
+-- How many words of an item name are in this text, and the length of the longest.
+local function named(name,s)
+    local n,longest=0,0
+    for word in name:lower():gmatch("%a+") do
+        if #word>=3 and not COMMON[word] and has(s,{word}) then n,longest=n+1,math.max(longest,#word) end
+    end
+    return n,longest
+end
 function S.readOffer(text,about)
     local mine=S.listings()
     local s=strip(text):lower():gsub("’","'")
@@ -413,10 +436,7 @@ function S.readOffer(text,about)
     local dealing=has(s,DEAL)
     local best,most,long=nil,0,0
     for _,l in ipairs(mine) do
-        local n,longest=0,0
-        for word in l.name:lower():gmatch("%a+") do
-            if #word>=3 and not COMMON[word] and has(s,{word}) then n,longest=n+1,math.max(longest,#word) end
-        end
+        local n,longest=named(l.name,s)
         if n>most or n>0 and n==most and l.id==about then best,most,long=l,n,longest end
     end
     if best then
@@ -464,6 +484,94 @@ S.on("PLAYER_LOGIN",function()
         end
     end
 end)
+-- What a seller's message means for the offer in their chat.
+local function hear(t,text)
+    local intent,price,flag=S.readReply(text,t.offer)
+    if t.id and t.state~="agreed" and not S.isBought(t) then answered(t.id,t.key,intent,flag,t.state=="sent") end
+    -- A follow-up like "thanks" should not erase a price or a yes that still needs an answer.
+    if intent or t.state~="replied" then t.intent,t.counter=intent,price end
+    if intent=="no" and flag then t.gone=S.now() end
+    if intent=="stop" then
+        S.db.blocked[t.key]=t.seller
+        local unread=t.unread
+        shut(t)
+        t.unread=unread
+        S.print(S.shortName(t.seller).." asked not to be contacted. They will not be whispered again.")
+    elseif S.isBought(t) then t.state="bought"
+    elseif t.state~="agreed" then t.state="replied" end
+end
+
+-- Replies to an offer whose chat is gone ------------------------------------
+-- The list of who was whispered still knows the item and the price, so the chat gets them back.
+local ANSWER=7*86400
+-- The last offer this character made them before that moment: the item and its entry.
+local function lastOffer(key,at)
+    local id,last
+    for item,sellers in pairs(S.db.asked) do
+        local x=sellers[key]
+        if x and x.offer and not x.offline and x.at<=at and at-x.at<=ANSWER and (not x.me or x.me==S.me) and (not last or x.at>last.at) then id,last=item,x end
+    end
+    return id,last
+end
+local function nameOf(id) return S.itemName(id,S.items and S.items[id] and S.items[id].name) end
+-- True if this is about one of your auctions instead: it links one, or names it better than the item you made an offer for.
+local function aboutMine(text,id)
+    local l=S.readOffer(text,id)
+    if not l or l.id==id then return false end
+    if text:find("|Hitem:"..l.id.."%f[%D]") then return true end
+    local s=strip(text):lower():gsub("’","'")
+    return named(l.name,s)>named(nameOf(id),s)
+end
+-- Turns t into the chat about that offer.
+local function restore(t,id,x)
+    t.external,t.about,t.gone=nil,nil,nil
+    t.id,t.name,t.ask,t.offer=id,nameOf(id),x.ask,x.offer
+    t.state,t.was,t.intent,t.counter="sent",nil,nil,nil
+    S.setLimits(t)
+end
+-- A chat for this whisper if it answers an offer of yours, otherwise nil. Someone who asked about one of your auctions stays a buyer.
+local function revive(player,text)
+    local key=S.playerKey(player)
+    if S.db.blocked[key] then return end
+    local old,at=nil,nil
+    for i,x in ipairs(S.externals()) do if x.key==key then old,at=x,i;break end end
+    local id,x=lastOffer(key,S.now())
+    if not id or old and old.id and (old.at or 0)>=x.at or aboutMine(text,id) then return end
+    -- What they asked about your auction before that stays a chat of its own.
+    local t=old and not old.id and old or nil
+    if t then table.remove(S.externals(),at)
+    else
+        local r=recent[key]
+        t={key=key,seller=player,msgs=r and S.now()-r.at<=RECENT and r.msgs or {}}
+        recent[key]=nil
+    end
+    restore(t,id,x)
+    return t
+end
+-- Chats that lost their offer before it was kept long enough. What the seller wrote since then is read again.
+S.on("PLAYER_LOGIN",function()
+    local list,threads=S.externals(),S.threads()
+    for i=#list,1,-1 do
+        local t,at=list[i],nil
+        for _,m in ipairs(t.msgs) do if not m.me then at=m.at end end
+        local id,x
+        if at and not t.id and not S.thread(t.seller) and not S.db.blocked[t.key] then id,x=lastOffer(t.key,at) end
+        for _,m in ipairs(id and t.msgs or {}) do if not m.me and m.at>=x.at and aboutMine(m.text,id) then id=nil;break end end
+        if id then
+            local closed,offered=t.state=="closed",x.at
+            table.remove(list,i)
+            restore(t,id,x)
+            for _,m in ipairs(t.msgs) do if not m.me and m.at>=offered then hear(t,m.text) end end
+            for _,l in ipairs(S.lots()) do
+                if l.id==id and l.from and S.playerKey(l.from)==t.key and l.at>=offered then t.state,t.offer,t.intent,t.counter="bought",l.cost,nil,nil;break end
+            end
+            if closed then shut(t) end
+            local to=#threads+1
+            for j,o in ipairs(threads) do if (o.at or 0)<=(t.at or 0) then to=j;break end end
+            table.insert(threads,to,t)
+        end
+    end
+end)
 -- Someone you made no offer to. The chat gets an item once they talk about one of your auctions.
 local function external(player,text)
     local key=S.playerKey(player)
@@ -497,7 +605,7 @@ S.on("CHAT_MSG_WHISPER_INFORM",function(text,player)
     if at then
         -- WoW confirms only what it delivered, so the seller is online. Whispers typed in the normal chat do not count.
         local id=table.remove(t.outbox,at).id or t.id
-        if id and not t.external then remember(id,t.key,S.now(),id==t.id and t.offer or nil) end
+        if id and not t.external then remember(id,t,S.now(),S.me) end
     end
     if not t.outbox or not t.outbox[1] then t.pendingAt=nil end
     if t.state=="sending" or t.state=="offline" then t.state="sent" end
@@ -508,23 +616,11 @@ end)
 S.on("CHAT_MSG_WHISPER",function(text,player)
     text,player=S.plain(text),S.plain(player)
     if not text or not player then return end
-    local t=S.thread(player)
+    local t=S.thread(player) or revive(player,text)
     if not t then return external(player,text) end
     seen(t.key,true)
     add(t,text)
-    local intent,price,flag=S.readReply(text,t.offer)
-    if t.id and t.state~="agreed" and not S.isBought(t) then answered(t.id,t.key,intent,flag,t.state=="sent") end
-    -- A follow-up like "thanks" should not erase a price or a yes that still needs an answer.
-    if intent or t.state~="replied" then t.intent,t.counter=intent,price end
-    if intent=="no" and flag then t.gone=S.now() end
-    if intent=="stop" then
-        S.db.blocked[t.key]=t.seller
-        local unread=t.unread
-        shut(t)
-        t.unread=unread
-        S.print(S.shortName(t.seller).." asked not to be contacted. They will not be whispered again.")
-    elseif S.isBought(t) then t.state="bought"
-    elseif t.state~="agreed" then t.state="replied" end
+    hear(t,text)
     t.unread=(tonumber(t.unread) or 0)+1
     if S.set.sound and PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.TELL_MESSAGE or 3081) end
     S.touch(t)
@@ -540,7 +636,7 @@ S.on("CHAT_MSG_SYSTEM",function(text,...)
         seen(t.key,false)
         for _,o in ipairs(t.outbox or {}) do
             local id=o.id or t.id
-            if not o.failed and id and not t.external then remember(id,t.key,S.now(),id==t.id and t.offer or nil,true) end
+            if not o.failed and id and not t.external then remember(id,t,S.now(),S.me,true) end
         end
         settle(t,"Not delivered, offline")
         -- Nothing was delivered, so the seller can be tried again later.

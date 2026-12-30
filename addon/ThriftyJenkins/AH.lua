@@ -301,8 +301,8 @@ function S.scanUndercuts()
     S.refresh()
 end
 -- One entry for each item and price of yours, the undercut ones first: id, name, price, qty, seen (the last look at it), lowest
--- (what others ask), ties (listings at your price), rivals ({seller,sellers,price,qty} below your price, cheapest first) and
--- sellers, how many different ones. Also returns how many are undercut.
+-- (what others ask), ties (listings at your price), rivals ({seller,sellers,price,qty,same} below your price, cheapest first,
+-- then those at your price, which have same) and sellers, how many different ones are below it. Also returns how many are undercut.
 function S.undercuts()
     local cut,rest,by={},{},{}
     for _,l in ipairs(S.listings()) do
@@ -317,22 +317,23 @@ function S.undercuts()
             for _,r in ipairs(g.seen and g.seen.rows or {}) do
                 if not r.own then
                     g.lowest=g.lowest or r.price
-                    if r.price==g.price then g.ties=g.ties+1
-                    elseif r.price<g.price then
+                    local same=r.price==g.price
+                    if same then g.ties=g.ties+1 end
+                    if r.price<=g.price then
                         local who=r.seller and S.playerKey(r.seller)
                         local line=who and lines[who..r.price]
                         if line then line.qty=line.qty+r.qty
                         else
-                            line={seller=r.seller,sellers=r.sellers,price=r.price,qty=r.qty}
+                            line={seller=r.seller,sellers=r.sellers,price=r.price,qty=r.qty,same=same or nil}
                             g.rivals[#g.rivals+1]=line
                             if who then lines[who..r.price]=line end
                         end
-                        if not who or not known[who] then g.sellers=g.sellers+(r.sellers or 1) end
+                        if not same and (not who or not known[who]) then g.sellers=g.sellers+(r.sellers or 1) end
                         if who then known[who]=true end
                     end
                 end
             end
-            local to=g.rivals[1] and cut or rest
+            local to=g.sellers>0 and cut or rest
             to[#to+1]=g
         end
     end

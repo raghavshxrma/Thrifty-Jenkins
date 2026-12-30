@@ -159,6 +159,12 @@ function S.toggleSeller(row)
     S.refresh()
 end
 
+-- What one copy resells for and the most to pay for it, for a chat with an item, an offer and maybe their price.
+function S.setLimits(t,item)
+    local q=S.offerQuote(item or S.items and S.items[t.id],t.offer)
+    t.resale=q and q.resale or t.offer
+    t.max=math.min(math.max(q and q.max or 0,t.offer),t.ask or math.huge)
+end
 local function start(o,row)
     local t=S.thread(row.seller)
     if not t then
@@ -166,9 +172,7 @@ local function start(o,row)
         table.insert(S.threads(),1,t)
     end
     t.id,t.name,t.ask,t.offer=o.id,S.itemName(o.id,o.item.name),row.price,o.amount
-    local q=S.offerQuote(o.item,o.amount)
-    t.resale=q and q.resale or o.amount
-    t.max=math.min(math.max(q and q.max or 0,o.amount),row.price)
+    S.setLimits(t,o.item)
     t.state,t.was,t.intent,t.counter,t.unread="sending",nil,nil,nil,nil
     t.gone=nil
     local ok,why=S.whisper(t,S.fill(S.set.msgOffer,t,o.amount))

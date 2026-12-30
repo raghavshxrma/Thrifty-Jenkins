@@ -91,7 +91,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   who answers that the item is already sold is not skipped.
 - Empty the three price boxes on the Sell tab to go back to the suggested price. Tab moves to the next box.
 - **Undercuts** lists the auctions of your character, the undercut ones first. Click one to open the sellers below it, each with their price and how
-  much less that is. The number on the tab is how many are undercut. At the auction house it is checked again every minute while the window is open, on any
+  much less that is, and then those who ask exactly the same as you. The number on the tab is how many are undercut. The same price does not count as that. At the auction house it is checked again every minute while the window is open, on any
   tab, and right away with **Scan now**. Untick **Scan every minute** to only scan by hand. Items are looked up one at a time, so many listings take a
   moment, and whatever you click goes first. Listings of your other characters do not count as undercuts.
 - Whispers go out 2 seconds apart, once per seller every 6 hours. Change the 6 hours with **Whisper cooldown** in Settings, for
@@ -99,6 +99,8 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.
   Hover over one to read the message before sending it.
 - Chats lists only sellers who have replied. Offers without a reply stay out of the list, also when you search.
+  The last 500 offers without a reply and the last 200 chats with one are kept. When someone answers an offer that is no longer kept, up to a week
+  later, their chat still gets the item and your price back.
 - **External** in Chats is for everyone who whispers you without an offer from you, about one of your auctions or anything else. When a whisper
   links or names an item you have listed, or offers a price close to one of your listings, the chat is marked **Buyer** and shows your price,
   what the auction house would pay you after its cut, their offer, what you paid and your profit. The chat stays with that item until they

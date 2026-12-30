@@ -313,7 +313,10 @@ local function buildUndercuts(p)
     local scan=button(p,W-112,-8,102,"",S.scanUndercuts,"primary")
     hint(scan,"Scan now",function() return {"Looks up every item you have listed and shows who asks less than you.",not S.atAH and "Open the auction house first." or nil} end)
     local function status(g)
-        if g.rivals[1] then return color("bad",g.sellers==1 and g.rivals[1].seller and "Undercut by "..S.shortName(g.rivals[1].seller) or "Undercut by "..count(g.sellers,"seller")) end
+        if g.sellers>0 then
+            if g.ties>0 then return color("bad","Undercut by "..count(g.sellers,"seller"))..color("warn",", "..g.ties.." at your price") end
+            return color("bad","Undercut by "..(g.sellers==1 and g.rivals[1].seller and S.shortName(g.rivals[1].seller) or count(g.sellers,"seller")))
+        end
         if not g.seen or not g.seen.rows then return g.seen and color("warn","Could not be checked") or color("muted",S.under.started and "Checking..." or "Not checked yet") end
         if g.ties>0 then return color("warn",count(g.ties,"other listing").." at your price") end
         return color("good",g.lowest and "You are the cheapest" or "Nobody else is selling this")
@@ -329,11 +332,11 @@ local function buildUndercuts(p)
         function(e)
             if e.group then
                 local name=e.seller and S.shortName(e.seller) or color("muted",e.sellers and count(e.sellers,"seller") or "WoW does not show this seller")
-                return "",name,tostring(e.qty),"",S.money(e.price),color("bad",S.money(e.group.price-e.price)),
+                return "",name,tostring(e.qty),"",S.money(e.price),e.same and color("warn","Same price") or color("bad",S.money(e.group.price-e.price)),
                     e.seller and S.db.flippers[S.playerKey(e.seller)] and color("muted","Known flipper") or ""
             end
             return "",S.colorName(e.id,e.name),tostring(e.qty),color("head",S.money(e.price)),e.lowest and S.money(e.lowest) or "--",
-                e.rivals[1] and color("bad",S.money(e.price-e.lowest)) or "--",status(e)
+                e.sellers>0 and color("bad",S.money(e.price-e.lowest)) or "--",status(e)
         end,
         function(e) if not e.group and e.rivals[1] then open[e.key]=not open[e.key] or nil end end,
         function(e) if not e.group then return e.id,e.name end end)
