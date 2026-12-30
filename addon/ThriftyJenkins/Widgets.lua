@@ -406,6 +406,7 @@ end
 -- A column with a fifth value {label,fn} holds a button in each row, and must come last.
 -- A column with star={on(entry),toggle(entry)} holds a star in each row.
 -- A column with fold holds the arrow of a drop-down: fold(entry) is true while it is open, false while closed, nil without one.
+-- A column with tick shows a green check mark in the rows where tick(entry) is true.
 -- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
 -- its title for every row. open(entry) false hides the box of a row that cannot be checked.
 local HEAD=24
@@ -429,7 +430,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
             -- On the side the title does not use.
             t.arrow:SetPoint(c.right and "TOPLEFT" or "TOPRIGHT",c.right and 1 or -1,-6)
             t:SetScript("OnClick",function() l.sortBy(i) end)
-            hint(t,c[1],function() return {c[4] or "Click to sort.",c[4] and "Click to sort." or nil} end)
+            hint(t,function() return t.label:GetText() end,function() return {c[4] or "Click to sort.",c[4] and "Click to sort." or nil} end)
             l.heads[i]=t
         elseif c[1]~="" then text(card,at+4+(c.icon and 21 or c.indent or 0),-7,c[2]-8-(c.icon and 21 or c.indent or 0),c[1],"muted",nil,side) end
         at=at+c[2]
@@ -465,6 +466,10 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
         for _,c in ipairs(columns) do if c.fold then
             r.fold=chevron(r,11);r.folded=c.fold
         end end
+        for _,c in ipairs(columns) do if c.tick then
+            r.tick=r:CreateTexture(nil,"ARTWORK");r.tick:SetSize(14,14);r.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+            r.ticked=c.tick
+        end end
         local last=columns[#columns]
         if last[5] then
             r.action=button(r,width-last[2],0,last[2]-2,last[5][1],function() if r.entry then last[5][2](r.entry) end end,"ghost")
@@ -489,6 +494,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
                 if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)) end
                 if c.star then r.star:ClearAllPoints();r.star:SetPoint("TOPLEFT",cx-3,-math.floor((tall-21)/2)) end
                 if c.fold then r.fold:ClearAllPoints();r.fold:SetPoint("TOPLEFT",cx+3,-math.floor((tall-11)/2)) end
+                if c.tick then r.tick:ClearAllPoints();r.tick:SetPoint("TOPLEFT",cx-4,-math.floor((tall-15)/2)) end
                 r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
                 cx=cx+c[2]
             end
@@ -565,6 +571,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
                     r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
                 end
                 if r.star then r.star.set(r.starred.on(e)) end
+                if r.tick then r.tick:SetShown(r.ticked(e) and true or false) end
                 if r.fold then
                     local open=r.folded(e)
                     r.fold:SetShown(open~=nil);r.fold.set(open and "up" or "down",open and "head" or "muted")

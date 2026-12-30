@@ -216,19 +216,24 @@ local LEFT,RIGHT,RIGHTW=612,632,318
 local BRIEF={["Matches your own listing"]="Same as yours",["Others ask far above the usual price"]="Others ask too much",
     ["No competition. Usual price plus 10%"]="No competition",["Market is below your cost. Consider waiting"]="Below your cost"}
 local function buildListed(p)
-    local head=text(p,RIGHT+4,-14,RIGHTW-8,"","text")
+    local collected,scrolled=false,nil
+    local tabs=U.segments(p,RIGHT,-12,{{"All Items",157},{"Collected",157}},function(i) collected=i==2;scrolled();S.refresh() end,22)
+    hint(tabs[1],"All Items",function() return {"What you have on the auction house, and what sold until you take its gold from the mailbox. A check mark means the gold is ready to collect."} end)
+    hint(tabs[2],"Collected",function() return {"Sales whose gold you took from the mailbox today, and items you traded for gold today. Older ones are in History."} end)
     local list=U.list(p,RIGHT,-40,372,{
-        {"Item",110,function(l) return S.itemName(l.id,l.name):lower() end,icon=true},
-        {"Bought",61,function(l) return l.cost and l.cost/l.qty end,"What you paid for one. Copies listed first count as the ones you bought first.",right=true},
-        {"Selling",61,function(l) return l.price end,"What you ask for one.",right=true},
-        {"Profit",72,function(l) return l.profit end,"What you make when it sells: your price after the 5% auction house cut, less what you paid. For a stack, all of it.",right=true}},
+        {"Item",98,function(l) return (l.id and S.itemName(l.id,l.name) or l.name):lower() end,icon=true},
+        {"Bought",60,function(l) return l.cost and l.cost/l.qty end,"What you paid for one. Copies listed first count as the ones you bought first.",right=true},
+        {"Selling",60,function(l) return l.price end,"The price of one.",right=true},
+        {"Profit",70,function(l) return l.profit end,"What it makes you: your price after the 5% auction house cut, less what you paid. For a stack, all of it.",right=true},
+        {"",16,tick=function(l) return l.ready end}},
         function(l)
-            return (l.qty>1 and color("muted",l.qty.."x ") or "")..S.colorName(l.id,l.name),l.cost and S.money(l.cost/l.qty) or color("muted","--"),
+            return (l.qty>1 and color("muted",l.qty.."x ") or "")..(l.id and S.colorName(l.id,l.name) or l.name),l.cost and S.money(l.cost/l.qty) or color("muted","--"),
                 l.sold and color("good","Sold") or l.price and S.money(l.price) or "--",l.profit and profit(l.profit,true) or color("muted","--")
         end,
         function() end,
         function(l) return l.id,l.name end,nil,
         function(l) return l.sold and 2 end) -- Sold: only "Sold" and the profit stay bright
+    function scrolled() list.offset=0 end
     local none=U.empty(list.card,14,-110,RIGHTW-28)
     -- Two boxes below: what the listings can bring, and what already came in.
     local half=(RIGHTW-8)/2
@@ -236,26 +241,32 @@ local function buildListed(p)
         local card=panel(p,RIGHT+x,-420,half,98)
         card:EnableMouse(true);hint(card,title,function() return {tip} end)
         text(card,11,-12,half-15,title,"text","M")
-        return text(card,11,-34,half-15,"","good","XL"),para(card,11,-64,half-18,28,"","muted")
+        return text(card,11,-34,half-15,"","good","XL"),para(card,11,-64,half-18,28,"","muted"),text(card,11,-40,half-15,"","muted","M")
     end
-    local sum,note=box(0,"Potential profit","What you make if everything listed sells at your price, after the 5% auction house cut and what you paid.")
-    local got,from=box(half+8,"Profit collected today","From sales whose gold you got from the mailbox today, after the 5% auction house cut and what you paid. Sold items count once you open the mailbox with their gold.")
+    -- idle takes the place of the big number when there is nothing to add up.
+    local sum,note,idle=box(0,"Potential profit","What you make if everything listed sells at your price, after the 5% auction house cut and what you paid.")
+    local got,from=box(half+8,"Profit collected today","From sales whose gold you got today, from the mailbox or in a trade, after what you paid and the 5% auction house cut. Trades have no cut. Sold items count once you take their gold.")
     return function()
-        local rows,total,unknown,n,coming=S.listed()
-        list.update(rows)
-        head:SetText(n>0 and "Listed on the auction house: "..n or "Listed on the auction house")
-        if #rows>0 then none.set()
+        local rows,total,unknown,n,coming,ready=S.listed()
+        local earned,sold,counted,taken=S.collected()
+        tabs.set(collected and 2 or 1)
+        tabs[1]:SetText("All Items"..(#rows>0 and " ("..#rows..")" or ""))
+        tabs[2]:SetText("Collected"..(#taken>0 and " ("..#taken..")" or ""))
+        list.heads[3].label:SetText(collected and "Sold for" or "Selling")
+        list.update(collected and taken or rows)
+        if #(collected and taken or rows)>0 then none.set()
+        elseif collected then none.set("Nothing collected yet today","Sold items move here when you take their gold from the mailbox. Older sales are in History.")
         elseif S.atAH then none.set("Nothing listed","Items you list appear here with their profit.")
         else none.set("Nothing listed that I know of","Open the auction house to load your listings.") end
         local known=n-unknown
-        sum:SetText(known>0 and profit(total,true) or color("muted","--"))
+        sum:SetText(known>0 and profit(total,true) or n>0 and color("muted","--") or "")
+        idle:SetText(n==0 and "No items on sale" or "")
         note:SetText(known==0 and (n>0 and "It is not known what you paid for these." or "")
             or unknown>0 and "If "..known.." of "..n.." sell. The cost of the rest is not known."
             or (n==1 and "If it sells" or "If all "..n.." sell")..", after the 5% cut.")
-        local earned,sold,counted=S.collected()
         got:SetText(counted>0 and profit(earned,true) or color("muted",sold>0 and "--" or "0g"))
         from:SetText((sold==0 and (coming and "" or "No sales yet today.") or counted==0 and "It is not known what you paid." or "From "..counted..(counted==1 and " sale." or " sales."))
-            ..(coming and (sold>0 and " " or "")..profit(coming,true).." is on its way." or ""))
+            ..(coming and (sold>0 and " " or "")..profit(ready or coming,true)..(ready and " is ready to collect." or " is on its way.") or ""))
     end
 end
 local function buildSell(p)
@@ -453,7 +464,7 @@ local TABS={
     {"Chats","Read the replies and agree on a price."},
     {"Sell","List what you bought."},
     {"Undercuts","See who asks less than you for the items you have listed.",122},
-    {"History","Your profit, and every purchase and sale."},
+    {"History","See what you earned, and every purchase and sale."},
 }
 local SETTINGS="Limits, offers, messages and the look of this window."
 local function badge(parent,x,y)
@@ -511,19 +522,16 @@ local function dropdown(x,y,w,arrow,entries)
         cover:Show()
     end
 end
--- Makes the Deals tab a menu: a click opens the page, and one while it is open shows the menu.
-local function buildDealsMenu(b)
+-- Makes a tab a menu: a click opens the page, and one while it is open shows the menu. x is where the tab starts, about says
+-- what the page is for and choice what the menu picks.
+local function buildTabMenu(b,x,name,about,choice,entries)
     local label,arrow=b:GetFontString(),U.chevron(b,10)
     label:ClearAllPoints();label:SetPoint("CENTER",-8,0)
     arrow:SetPoint("LEFT",label,"RIGHT",6,-1)
     b.menu=true
-    local open=dropdown(10,-73,150,arrow,function()
-        local n=#S.favoriteItems()
-        local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
-        return {entry("All deals","Deals"),entry("Favorites ("..n..")","Favorites")}
-    end)
-    hint(b,"Deals",function() return {tab=="Deals" and "Click to pick all deals or your favorites." or "Find items to flip and whisper their sellers. Click again to pick all deals or your favorites."} end)
-    b:SetScript("OnClick",function() if tab=="Deals" then open() else S.show("Deals") end end)
+    local open=dropdown(x,-73,150,arrow,entries)
+    hint(b,name,function() return {tab==name and "Click to pick "..choice.."." or about.." Click again to pick "..choice.."."} end)
+    b:SetScript("OnClick",function() if tab==name then open() else S.show(name) end end)
 end
 local function build()
     win=CreateFrame("Frame","ThriftyJenkinsWindow",UIParent,"BackdropTemplate")
@@ -566,10 +574,20 @@ local function build()
     local at=10
     for i,t in ipairs(TABS) do
         pages[i]={title=t[1],button=tabButton(at,t[1],t[2],t[3])}
+        if t[1]=="Deals" then
+            buildTabMenu(pages[i].button,at,t[1],t[2],"all deals or your favorites",function()
+                local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
+                return {entry("All deals","Deals"),entry("Favorites ("..#S.favoriteItems()..")","Favorites")}
+            end)
+        elseif t[1]=="History" then
+            buildTabMenu(pages[i].button,at,t[1],t[2],"your history or the ledger",function()
+                local function entry(view) return {view,S.historyView==view,function() S.show("History",view) end} end
+                return {entry("History"),entry("Ledger")}
+            end)
+        end
         at=at+(t[3] or 98)+2
     end
     pages[#pages+1]={title="Settings",button=gear}
-    buildDealsMenu(pages[1].button)
     for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,buildUndercuts,S.buildHistory,S.buildSettings}) do
         local page=CreateFrame("Frame",nil,win)
         page:SetPoint("TOPLEFT",0,-TOP);page:SetSize(W,U.PAGE);page:Hide()
@@ -577,12 +595,12 @@ local function build()
     end
     tab="Deals"
 end
--- section is a part of Settings, or what Deals shows.
+-- section is a part of Settings, or what Deals or History shows.
 function S.show(name,section)
     tab=name
     closeMenu()
     if name=="Sell" then S.sale.status=nil end
-    if section and name=="Deals" then S.setDealsView(section) elseif section then S.settingsSection=section end
+    if section and name=="Deals" then S.setDealsView(section) elseif section and name=="History" then S.historyView=section elseif section then S.settingsSection=section end
     S.refresh()
 end
 function S.open()
@@ -606,6 +624,7 @@ function S.draw()
         for _,page in ipairs(pages) do
             page.button.pick(page.title==tab)
             if page.title=="Deals" then page.button:SetText(S.dealsView) end
+            if page.title=="History" then page.button:SetText(S.historyView) end
             if page.title=="Chats" then page.button.badge.set(S.unread()) end
             if page.title=="Undercuts" then page.button.badge.set((select(2,S.undercuts()))) end
         end

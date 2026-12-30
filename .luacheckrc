@@ -12,7 +12,7 @@ read_globals={
     "GameTooltip", "GetAddOnMetadata", "GetCurrentRegion", "GetCursorPosition", "GetFramesRegisteredForEvent",
     "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxItemLink", "GetInboxNumItems",
     "GetItemInfo", "GetItemInfoInstant", "GetMoney", "GetNormalizedRealmName", "GetPlayerTradeMoney",
-    "GetRealmName", "GetServerTime", "GetTime", "GetTradePlayerItemLink", "GetTradeTargetItemInfo",
+    "GetRealmName", "GetServerTime", "GetTime", "GetTargetTradeMoney", "GetTradePlayerItemInfo", "GetTradePlayerItemLink", "GetTradeTargetItemInfo",
     "GetTradeTargetItemLink", "ITEM_QUALITY_COLORS", "InCombatLockdown", "InviteUnit", "ItemLocation", "ItemRefShoppingTooltip1",
     "ItemRefShoppingTooltip2", "ItemRefTooltip", "MAX_TRADABLE_ITEMS", "NUM_BAG_SLOTS", "PlaySound",
     "RAID_CLASS_COLORS", "ReloadUI", "SOUNDKIT", "ShoppingTooltip1", "ShoppingTooltip2", "ShoppingTooltip3",

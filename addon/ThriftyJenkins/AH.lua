@@ -260,13 +260,20 @@ local function changed() wantOwned=true end
 S.on("AUCTION_HOUSE_AUCTION_CREATED",changed)
 S.on("AUCTION_CANCELED",changed)
 local function copyKey(k) return {itemID=S.plain(k.itemID),itemLevel=S.plain(k.itemLevel) or 0,itemSuffix=S.plain(k.itemSuffix) or 0,battlePetSpeciesID=S.plain(k.battlePetSpeciesID) or 0} end
--- Auctions that sold and whose gold is still on its way to the mailbox, oldest first: like a listing, with at, when that was
--- noticed, and sure if WoW named the auction and not only the item.
-local ARRIVES,TWICE=7200,5 -- seconds: gold is in the mail after an hour, and one sale can be announced twice at once
+-- Auctions that sold and whose gold was not seen in the mailbox yet, oldest first: like a listing, with at, when it sold,
+-- and sure if WoW named the auction and not only the item.
+local DELIVERY,ARRIVES,TWICE=3600,7200,5 -- seconds: gold is in the mail an hour after the sale, and one sale can be announced twice at once
 function S.sales()
     S.db.sales[S.me]=S.db.sales[S.me] or {}
     return S.db.sales[S.me]
 end
+function S.isDelivered(s) return S.now()>=s.at+DELIVERY end
+local delivered=0
+S.onTick(function()
+    local n=0
+    for _,s in ipairs(S.sales()) do if S.isDelivered(s) then n=n+1 end end
+    if n~=delivered then delivered=n;S.refresh() end
+end)
 local function isNamed(l,name) return l.name==name or S.itemInfo(l.id)==name end
 local function noteSold(name,auction)
     local sales,now=S.sales(),S.now()
@@ -298,12 +305,31 @@ S.on("CHAT_MSG_SYSTEM",function(text)
     local name=soldText and type(text)=="string" and text:match(soldText)
     if name then noteSold(name:match("|h%[(.-)%]|h") or name) end
 end)
--- The gold of a sale was in the mail. gross is the price of all copies.
+-- The gold of a sale made at that time is in the mail. gross is the price of all copies. Returns the sale, if it was known.
 function S.saleArrived(name,qty,gross,at)
-    for i,s in ipairs(S.sales()) do
-        if s.qty==qty and s.price and s.price*qty==gross and at>=s.at-120 and isNamed(s,name) then return table.remove(S.sales(),i) end
+    local sales,best=S.sales(),nil
+    for i,s in ipairs(sales) do
+        if s.qty==qty and s.price and s.price*qty==gross and at>=s.at-120 and isNamed(s,name)
+            and (not best or math.abs(at-s.at)<math.abs(at-sales[best].at)) then best=i end
     end
+    return best and table.remove(sales,best)
 end
+-- Version 2026.1230.3 dated a sale by when the auction house was opened, so its mail did not end it. Done once.
+S.on("PLAYER_LOGIN",function()
+    if S.db.salesDated then return end
+    S.db.salesDated=true
+    for who,sales in pairs(S.db.sales) do
+        for i=#sales,1,-1 do
+            local s=sales[i]
+            if s.sure and s.till then s.at=math.min(s.at,s.till-DELIVERY) end
+            for _,e in ipairs(S.db.log[who] or {}) do
+                if e.kind=="sold" and not e.auction and e.qty==s.qty and s.price and e.net+(e.cut or 0)==s.price*s.qty and math.abs(e.at-s.at)<=120 and (e.id==s.id or isNamed(s,e.name)) then
+                    e.auction=s.auction or true;table.remove(sales,i);break
+                end
+            end
+        end
+    end
+end)
 -- At the mailbox, what sold long enough ago has arrived, even if its mail was already emptied.
 S.on("MAIL_INBOX_UPDATE",function()
     local sales=S.sales()
@@ -316,14 +342,19 @@ local function readSales(owned,sold)
     for _,l in ipairs(owned) do up[l.auction or 0]=true end
     for i=#sales,1,-1 do
         local s=sales[i]
-        if s.auction and up[s.auction] or S.now()-s.at>30*86400 then table.remove(sales,i) elseif s.auction then known[s.auction]=true end
+        if s.auction and up[s.auction] or S.now()-s.at>30*86400 then table.remove(sales,i) elseif s.auction then known[s.auction]=s end
     end
+    -- Those whose gold was already in the mail.
+    for _,e in ipairs(S.log()) do if e.auction then known[e.auction]=known[e.auction] or e end end
     for _,l in ipairs(sold) do
-        if not known[l.auction] then
+        local s=known[l.auction]
+        if s then
+            if not s.kind then s.at=l.at or s.at end -- not an entry of the log
+        else
             local same
-            for _,s in ipairs(sales) do if not s.auction and s.id==l.id and s.qty==l.qty and s.price==l.price then same=s;break end end
-            if same then same.auction,same.sure=l.auction,true
-            else l.at,l.sure=S.now(),true;sales[#sales+1]=l end
+            for _,x in ipairs(sales) do if not x.auction and x.id==l.id and x.qty==l.qty and x.price==l.price then same=x;break end end
+            if same then same.auction,same.sure,same.at=l.auction,true,l.at or same.at
+            else l.at,l.sure=l.at or S.now(),true;sales[#sales+1]=l end
         end
     end
 end
@@ -336,8 +367,10 @@ S.on("OWNED_AUCTIONS_UPDATED",function()
         if id then
             local price=S.plain(a.buyoutAmount) or S.plain(a.bidAmount)
             local to=S.plain(a.status)==sold and gone or list
-            to[#to+1]={id=id,auction=S.plain(a.auctionID),name=link and link:match("|h%[(.-)%]|h") or S.itemName(id),price=price and price>0 and price or nil,qty=qty,key=copyKey(a.itemKey),
-                till=S.now()+(S.plain(a.timeLeftSeconds) or 86400)}
+            local name,left=link and link:match("|h%[(.-)%]|h"),S.plain(a.timeLeftSeconds)
+            -- WoW can send a link without the name. The time left of a sold auction is until its gold arrives.
+            to[#to+1]={id=id,auction=S.plain(a.auctionID),name=name and name~="" and name or S.itemName(id),at=to==gone and left and math.min(S.now(),S.now()+left-DELIVERY) or nil,price=price and price>0 and price or nil,qty=qty,key=copyKey(a.itemKey),
+                till=S.now()+(left or 86400)}
         end
     end
     S.db.mine[S.me]=list

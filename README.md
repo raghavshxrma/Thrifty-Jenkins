@@ -22,7 +22,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
 | Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
 | Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. |
-| History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. **Sales by item** adds them up: copies sold, average profit on each and total profit. |
+| History | Profit today, this week and in total, return and win rate, over a graph of your profit per day for 7, 14 or 30 days. Below it are your best flip and item, the items that earn you the most, and your last sales. Click the tab again to pick the **Ledger**: every purchase, listing and sale line by line. **Sold** has only the sales, with the deposits you lost on each item before it sold. **Sales** adds them up for each item: copies sold, average profit on each, lost deposits and total profit. **All my characters** counts for both. |
 | Settings | The cogwheel at the top right. Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
@@ -94,10 +94,10 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   who answers that the item is already sold is not skipped.
 - **Potential profit** on the Sell tab is what you make if everything you have listed sells at your price, after the 5% cut and what you paid. Items
   without a purchase show no profit and are not counted. Your listings are read when you open the auction house and stay visible after you leave.
-  When one sells, its row fades, with **Sold** as its price and the profit in green. It goes away once its gold is in your mailbox and you open it. Such rows do
-  not count towards Potential profit any more; their profit is shown as on its way under **Profit collected today**.
-- **Profit collected today** adds up the sales whose gold you found in your mailbox today, on this character. An item that sold yesterday counts today if
-  you open the mailbox today. **Today** on the History tab goes by the day the sale arrived and also takes off lost deposits, so the two can differ.
+  When one sells, its row fades, with **Sold** as its price and the profit in green. Such rows do
+  not count towards Potential profit any more. After an hour the gold is in your mailbox, and a green check mark shows that it is ready to collect.
+- When you take the gold from the mailbox, the row moves from **All Items** to **Collected**, which has the sales you collected today on this
+  character. **Profit collected today** adds them up. An item that sold yesterday counts today if you take its gold today. **Today** on the History tab goes by the day the sale arrived and also takes off lost deposits, so the two can differ.
 - Empty the three price boxes on the Sell tab to go back to the suggested price. Tab moves to the next box.
 - **Undercuts** lists the auctions of your character, the undercut ones first. Click one to open the sellers below it, each with their price and how
   much less that is, and then those who ask exactly the same as you. The number on the tab is how many are undercut. The same price does not count as that. At the auction house it is checked again every minute while the window is open, on any
@@ -134,6 +134,9 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - The pin keeps a chat in the **Pinned** tab until you click it again or close the chat. Pinning a closed chat opens it again.
 - When you trade with a seller you whispered, their chat opens beside the trade window, with the agreed price and your profit. It says whether the
   item and the gold in the trade match that price, and you can reply from there.
+- When you trade an item to another player for gold, it is recorded as a sale at that price, without the 5% cut. It counts in History, the Ledger and
+  **Profit collected today**, with the buyer's name. Only items you bought or listed count, and only when they give nothing but gold. Different items in
+  one trade share the gold by what you paid for them.
 - COD mail and trades are compared with what you agreed. A mismatch prints a warning.
 - Sales, expired and cancelled auctions are recorded when you open your mailbox. Open it before other addons empty it, or at least once every 30 days.
 - A sale is matched to your oldest unsold purchase of that item. Sales without a purchase are listed but not counted as profit.

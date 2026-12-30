@@ -246,7 +246,9 @@ function GetInboxItem(i,s) local m=mailbox[i];if s==1 then return m.name,m.id,ni
 function GetInboxItemLink(i,s) if s==1 and mailbox[i].id then return itemLink(mailbox[i].id) end end
 function TakeInboxItem() end
 local tradeBox={}
-function GetTradePlayerItemLink() end
+function GetTradePlayerItemLink(s) local m=tradeBox.mine and tradeBox.mine[s];return m and itemLink(m.id) end
+function GetTradePlayerItemInfo(s) local m=tradeBox.mine and tradeBox.mine[s];if m then return m.name,1,m.qty or 1 end end
+function GetTargetTradeMoney() return tradeBox.theirs or 0 end
 function GetTradeTargetItemLink(s) return s==1 and tradeBox.id and itemLink(tradeBox.id) or nil end
 function GetTradeTargetItemInfo(s) if s==1 then return tradeBox.name,1,1 end end
 function GetPlayerTradeMoney() return tradeBox.gold end
@@ -1240,13 +1242,13 @@ do
     names[205]="Enchanted Water";S.db.sales[S.me]={}
     local function has(id,price,qty,left) return {id=id,name=names[id],price=price,qty=qty or 1,till=now+left} end
     local function lot(id,cost,age,qty,sold) return {id=id,name=names[id],cost=cost,qty=qty or 1,sold=sold,at=now-age} end
-    local function row(name) for _,f in ipairs(frames) do if f.entry and f.entry.sold~=nil and f:IsVisible() and f.cells and strip(f.cells[1].text)==name then return f end end end
+    local function row(name) for _,f in ipairs(frames) do if f.entry and (f.entry.sold~=nil or f.entry.got) and f:IsVisible() and f.cells and strip(f.cells[1].text)==name then return f end end end
     local function big() for _,f in ipairs(frames) do if f.kind=="FontString" and f.font and _G[f.font].tall and f:IsVisible() then return strip(f.text),f.text end end end
     local function collected() local last;for _,f in ipairs(frames) do if f.kind=="FontString" and f.font and _G[f.font].tall and f:IsVisible() then last=f end end return strip(last.text),last.text end
     local logs=S.db.log[S.me];S.db.log[S.me]={};S.historyChanged()
     S.atAH=false;S.db.mine[S.me]={};S.db.lots[S.me]={};click("Sell");step(.2)
     check("nothing collected yet",collected()=="0g" and visible("Profit collected today")~=nil and visible("No sales yet today.")~=nil,collected())
-    check("no listings known yet",visible("Nothing listed that I know of")~=nil and big()=="--",big())
+    check("no listings known yet",visible("Nothing listed that I know of")~=nil and big()=="" and visible("No items on sale")~=nil,big())
     S.atAH=true;S.refresh();step(.2);check("nothing listed on the right",visible("Items you list appear here with their profit.")~=nil)
     -- Two librams bought at 140g and 120g, one more in the bags at 130g, a loss, a stack and something that was not bought.
     S.db.mine[S.me]={has(100,1500000,1,9000),has(100,1600000,1,5000),has(102,1000000,1,8000),has(205,10000,20,7000),has(101,500000,1,7000)}
@@ -1260,7 +1262,7 @@ do
     check("without a purchase there is none",by["101@500000"].profit==nil and unknown==1 and list[#list].id==101)
     check("the total is all of them",total==120000+225000-150000+95000 and list[1].price==1500000,total)
     local n,raw=big();check("a big green number",n=="+29g 00s" and raw==S.ink("good","+29g 00s") and visible("Potential profit")~=nil,n)
-    check("it says what it leaves out",visible("If 4 of 5 sell. The cost of the rest is not known.")~=nil and visible("Listed on the auction house: 5")~=nil)
+    check("it says what it leaves out",visible("If 4 of 5 sell. The cost of the rest is not known.")~=nil and visible("All Items (5)")~=nil and visible("Collected (")==nil)
     local function cells(name) local t={};for i=2,4 do t[i-1]=strip(row(name).cells[i].text) end return table.concat(t," ") end
     check("each listing has what it cost, its price and profit",cells(names[102])=="110g 100g -15g 00s" and cells("20x Enchanted Water")=="47s 50c 1g +9g 50s" and cells(names[101])=="-- 50g --",cells("20x Enchanted Water"))
     check("the columns are named",visible("Bought")~=nil and visible("Selling")~=nil and click("Bought") and click("Bought") and click("Bought"))
@@ -1268,7 +1270,7 @@ do
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.entry and f.entry.sold~=nil then f.script.OnEnter(f);f.script.OnLeave(f) end end
     row(names[102]).script.OnClick(row(names[102]))
     S.db.mine[S.me]={has(102,1000000,1,8000)};S.refresh();step(.2);n,raw=big();check("a loss is not green",n=="-15g 00s" and raw==S.ink("bad","-15g 00s") and visible("If it sells, after the 5% cut.")~=nil,n)
-    S.db.mine[S.me]={has(101,500000,1,8000)};S.refresh();step(.2);check("nothing to add up",big()=="--" and visible("It is not known what you paid for these.")~=nil)
+    S.db.mine[S.me]={has(101,500000,1,8000)};S.refresh();step(.2);check("nothing to add up",big()=="--" and visible("No items on sale")==nil and visible("It is not known what you paid for these.")~=nil)
     do -- One sells: its row fades until the gold is in the mail.
         local function over(name) local r=row(name);return r and strip(r.cells[3].text)=="Sold" and cells(name) or nil end
         local function buyer(name) fire("CHAT_MSG_SYSTEM","A buyer has been found for your auction of "..name..".") step(.2) end
@@ -1281,7 +1283,7 @@ do
         check("a sold item says what it brings",over(names[102])=="110g Sold +4g 00s" and #S.sales()==1 and #S.listings()==3,over(names[102]))
         local r=row(names[102]);check("in a faded row with a bright profit",r.cells[1].alpha==.55 and r.icon.alpha==.55 and r.cells[2].alpha==.55 and r.cells[3].alpha==1 and r.cells[4].alpha==1 and r.cells[3].text==S.ink("good","Sold") and r.cells[4].text==S.ink("good","+4g 00s"))
         r=row(names[101]);check("the others stay as they are",(r.cells[1].alpha or 1)==1 and (r.icon.alpha or 1)==1 and cells(names[101])=="-- 50g --")
-        local _,after,_,left,coming=S.listed();check("it no longer counts as potential",after==before-40000 and left==3 and coming==40000 and collected()=="0g" and visible("+4g 00s")~=nil and visible("is on its way.")~=nil and visible("Listed on the auction house: 3")~=nil,after)
+        local _,after,_,left,coming=S.listed();check("it no longer counts as potential",after==before-40000 and left==3 and coming==40000 and collected()=="0g" and visible("+4g 00s")~=nil and visible("is on its way.")~=nil and visible("All Items (4)")~=nil and not r.tick:IsShown(),after)
         fire("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",4,names[102],3);step(.2);check("told twice, sold once",#S.sales()==1 and #S.listings()==3)
         if SHOT then drawPage(SHOT("sell-sold")) end
         for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.entry and f.entry.sold then f.script.OnEnter(f);f.script.OnLeave(f) end end
@@ -1298,7 +1300,13 @@ do
         local logged,box=#S.log(),mailbox
         S.db.seen[S.me]={}
         mailbox={{sold=names[102],bid=1200000,deposit=500,fee=60000,money=1140500,expires=server+30*86400}};fire("MAIL_INBOX_UPDATE");step(.2)
-        check("the mail ends the row",row(names[102])==nil and #S.sales()==2 and #S.log()==logged+1 and S.log()[1].net-S.log()[1].cost==40000,#S.sales())
+        local function ticked(name) local x=row(name);return x and x.tick:IsShown() end
+        check("gold in the mailbox is ready to collect",over(names[102])=="110g Sold +4g 00s" and ticked(names[102]) and S.log()[1].mail and not S.log()[1].got and collected()=="0g" and visible("is ready to collect.")~=nil)
+        if SHOT then drawPage(SHOT("sell-ready")) end
+        fire("MAIL_INBOX_UPDATE");step(.2);check("and stays until you take it",ticked(names[102]))
+        click("Collected");step(.2);check("nothing on the other tab yet",visible("Nothing collected yet today")~=nil and row(names[102])==nil);click("All Items")
+        mailbox[1].money=0;fire("MAIL_INBOX_UPDATE");step(.2)
+        check("taking it ends the row",row(names[102])==nil and #S.sales()==2 and not S.log()[1].mail and #S.log()==logged+1 and S.log()[1].net-S.log()[1].cost==40000,#S.sales())
         local sum,raw=collected();check("and counts as collected",sum=="+4g 00s" and raw==S.ink("good","+4g 00s") and visible("From 1 sale.")~=nil and S.log()[1].got==S.now(),sum)
         do -- The day counts from when you got the gold, and other days and unknown costs do not add up.
             local log,sold=S.log(),S.log()[1]
@@ -1313,11 +1321,45 @@ do
             sold.got,sold.at=nil,S.now();check("older versions kept only the day of the sale",S.collected()==40000)
             table.remove(log,1);table.remove(log,1);sold.got=S.now();S.historyChanged()
         end
-        if SHOT then step(.2);drawPage(SHOT("sell-collected")) end
+        click("Collected");step(.2)
+        local sold=row(names[102]);check("it moves to Collected",sold and cells(names[102])=="110g 120g +4g 00s" and (sold.cells[1].alpha or 1)==1 and not sold.tick:IsShown() and visible("Collected (1)")~=nil and visible("Sold for")~=nil and visible("Selling")==nil,sold and cells(names[102]))
+        if SHOT then drawPage(SHOT("sell-collected")) end
+        click("All Items");step(.2);check("and back",visible("Selling")~=nil and row(names[102])==nil)
         fire("MAIL_INBOX_UPDATE");check("only its own",#S.sales()==2)
-        browse.owned={};fire("OWNED_AUCTIONS_UPDATED");step(.2);check("the gold can be on its way after the auction is gone",#S.sales()==2 and #S.listings()==0 and visible("Nothing listed")==nil)
+        browse.owned={};fire("OWNED_AUCTIONS_UPDATED");step(.2);check("the gold can be on its way after the auction is gone",#S.sales()==2 and #S.listings()==0 and visible("Nothing listed")==nil and visible("No items on sale")~=nil)
+        if SHOT then drawPage(SHOT("sell-none")) end
         for _,x in ipairs(S.sales()) do x.at=x.at-7300 end;mailbox={};fire("MAIL_INBOX_UPDATE");step(.2)
         check("mail that was emptied before ends it too",#S.sales()==0 and row(names[100])==nil)
+        -- Sold while you were away: the time left tells when, and the mail is dated by that.
+        S.db.lots[S.me]={lot(100,1200000,9000),lot(100,1200000,9000)};S.db.seen[S.me]={}
+        local soldAt=S.now()-2000
+        local function gone(price,auction,at) local o=up(100,price,auction,1);o.timeLeftSeconds=at+3600-S.now();o.itemLink="|cffa335ee|Hitem:100|h[]|h|r";return o end
+        local function mail(price,at,money) return {sold=names[100],bid=price,deposit=500,fee=price*.05,money=money and 0 or price*.95+500,expires=at+30*86400} end
+        browse.owned={gone(1600000,11,soldAt),gone(1600000,12,soldAt+900)};fire("OWNED_AUCTIONS_UPDATED");step(.2)
+        check("a sale is dated by when it happened",#S.sales()==2 and S.sales()[1].at==soldAt and S.sales()[1].name==names[100] and not ticked(names[100]),S.sales()[1].at-soldAt)
+        check("not ready within the hour",visible("is on its way.")~=nil and not S.isDelivered(S.sales()[1]))
+        S.sales()[1].at,S.sales()[2].at=soldAt-1600,soldAt-700;step(.2);check("ready after an hour, without the mailbox",S.isDelivered(S.sales()[1]) and not S.isDelivered(S.sales()[2]) and visible("is ready to collect.")~=nil)
+        fire("OWNED_AUCTIONS_UPDATED");check("looking again gives the right time",S.sales()[1].at==soldAt)
+        fire("MAIL_SHOW");mailbox={mail(1600000,soldAt+900)};fire("MAIL_INBOX_UPDATE");step(.2)
+        check("the mail finds its own sale",#S.sales()==1 and S.sales()[1].auction==11 and S.log()[1].auction==12 and S.log()[1].mail)
+        fire("OWNED_AUCTIONS_UPDATED");check("which is not added again",#S.sales()==1)
+        mailbox={};fire("MAIL_CLOSED");fire("MAIL_INBOX_UPDATE");check("a closed mailbox says nothing",S.log()[1].mail~=nil)
+        fire("MAIL_SHOW");fire("MAIL_INBOX_UPDATE");check("nor does one that is loading",S.log()[1].mail~=nil)
+        mailbox={mail(1600000,soldAt+900)};fire("MAIL_INBOX_UPDATE");mailbox={};fire("MAIL_INBOX_UPDATE");step(.2)
+        check("gold and mail taken at once",S.log()[1].mail==nil and S.log()[1].got==S.now() and S.collected()==360000,S.collected())
+        fire("OWNED_AUCTIONS_UPDATED");check("collected ones do not come back",#S.sales()==1)
+        mailbox={mail(1600000,soldAt)};fire("MAIL_INBOX_UPDATE");fire("MAIL_CLOSED");fire("MAIL_SHOW");mailbox={};step(2.5);fire("MAIL_INBOX_UPDATE")
+        check("an empty mailbox after a while is empty",S.log()[1].mail==nil and #S.sales()==0 and S.collected()==680000)
+        local _,_,_,taken=S.collected();check("the list has both, with their price",#taken==3 and taken[1].price==1600000 and taken[1].cost==1200000)
+        -- A sale without a purchase and without a known item.
+        mailbox={{sold="Farmed Cloth",bid=20000,deposit=0,fee=1000,money=19000,count=5,expires=S.now()+30*86400}};fire("MAIL_INBOX_UPDATE");step(.2)
+        check("unknown items show their name",cells("5x Farmed Cloth")=="-- Sold --" and ticked("5x Farmed Cloth"));click("Item");click("Item");click("Item")
+        -- What the version before left behind.
+        local log=S.log();for i=#log,1,-1 do table.remove(log,i) end
+        log[1]={kind="sold",id=100,name=names[100],qty=1,net=1520000,cut=80000,cost=1200000,bought=1,at=soldAt,got=S.now()}
+        S.db.sales[S.me]={{id=100,name="",price=1600000,qty=1,sure=true,auction=21,at=soldAt+800,till=soldAt+3600},{id=100,name="",price=1600000,qty=1,sure=true,auction=22,at=soldAt+800,till=soldAt+4300}}
+        S.db.salesDated=nil;fire("PLAYER_LOGIN");check("a collected sale that stayed is removed",#S.sales()==1 and S.sales()[1].auction==22 and S.sales()[1].at==soldAt+700 and log[1].auction==21,#S.sales())
+        log[1].auction=nil;fire("PLAYER_LOGIN");check("once",#S.sales()==1 and S.db.salesDated)
         for _=1,#S.log()-logged do table.remove(S.log(),1) end;S.historyChanged()
         S.db.log[S.me]=logs;S.historyChanged()
         mailbox=box;browse.owned=owned;S.db.sales[S.me],S.db.seen[S.me]=sales,seenMail
@@ -1454,7 +1496,8 @@ do
     local function sale(name,bid,ago,count) return {sold=name,bid=bid,deposit=500,fee=bid*.05,money=bid*.95+500,count=count,expires=server-(ago or 0)+30*DAY} end
     check("listing logged",S.log()[1].kind=="listed" and S.log()[1].id==102 and S.log()[1].deposit==500 and #S.log()==2,#S.log())
     local before=S.history()
-    check("stock counted",before.stock==3 and before.sold==0,before.stock)
+    local function stock() local n,cost=0,0;for _,l in ipairs(S.lots()) do n,cost=n+S.lotLeft(l),cost+S.lotLeft(l)*l.cost end return n,cost end
+    check("stock counted",stock()==3 and before.sold==0,stock())
     -- Two copies of 100 were bought, Annie's first. The older one sells first.
     local lots=S.lots()
     mailbox={sale(names[100],1100000)};update()
@@ -1477,7 +1520,7 @@ do
     local h=S.history()
     check("profit adds up",h.profit==2*1045000-annie.offer-800000-500,h.profit)
     check("today and week",h.days[S.DAYS].profit==h.profit and h.week==h.profit and h.sold==2 and h.wins==2)
-    check("stock after sales",h.stock==1 and h.stockCost==777700,h.stockCost)
+    check("stock after sales",stock()==1 and select(2,stock())==777700,stock())
     -- One mail for more copies than were bought.
     S.recordBuy(100,names[100],1000001,2,nil)
     mailbox={sale(names[100],3000001,0,3)};mailbox[1].fee,mailbox[1].money=150000,2850501;update()
@@ -1492,11 +1535,28 @@ do
     check("all characters",S.history(true).profit==mine-100000 and S.history(false).profit==mine)
     S.db.log.Other=nil;S.historyChanged()
     click("History")
-    check("history draws",visible("Total profit")~=nil and visible("Farmed Cloth")~=nil and visible("No purchase recorded")~=nil)
-    click("Not sold");check("filter",visible("Deposit lost")~=nil and visible("Farmed Cloth")==nil)
-    for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="Bought" and f:IsVisible() then f.script.OnClick(f);step(.2) end end
-    click("Quiet Axe");check("can mark as gone",click("Not in stock") and S.history(false).stock==0,S.history(false).stock)
-    check("and undo it",click("Back in stock") and S.history(false).stock==1)
+    local function tab(name,last) local got;for _,f in ipairs(frames) do if f.kind=="Button" and f.text==name and f:IsVisible() then if not last then return f end;got=f end end return got end
+    local function press(b) b.script.OnClick(b);step(.2) end
+    check("history draws",visible("Total profit")~=nil and visible("Profit per day")~=nil and visible("Highlights")~=nil and visible("Top items")~=nil and visible("Farmed Cloth")~=nil and visible("No purchase recorded")==nil)
+    local function bars() local n=0;for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.kind=="Frame" and f.h==146 then n=n+1 end end return n end
+    check("two weeks at first",bars()==14,bars());press(tab("30 days"));check("a month",bars()==30,bars());press(tab("7 days"));check("a week",bars()==7 and visible("Today")~=nil,bars())
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end;press(tab("14 days"))
+    check("best item and flip",visible("Best flip")~=nil and visible("Best item")~=nil)
+    -- The tab is a menu, like Deals.
+    check("the menu is closed",tab("Ledger")==nil);press(tab("History"));check("a second click opens it",tab("Ledger")~=nil and tab("History",true)~=tab("History"))
+    press(tab("Ledger"));check("Ledger opens and names the tab",S.historyView=="Ledger" and tab("Ledger")~=nil and tab("History")==nil and visible("Profit per day")==nil and visible("No purchase recorded")~=nil)
+    press(tab("Ledger"));press(tab("History"));check("and back",S.historyView=="History" and visible("Profit per day")~=nil)
+    press(tab("See all"));check("all top items are in the ledger",S.historyView=="Ledger" and visible("Last sold")~=nil);S.show("History","History");step(.2)
+    press(tab("See all",true));check("and all sales",S.historyView=="Ledger" and visible("Last sold")==nil and visible("Deposit lost")==nil and visible("No purchase recorded")~=nil)
+    for _,f in ipairs(frames) do if f.kind=="CheckButton" and f:IsVisible() and f.label and f.label.text=="All my characters" then f.checked=true;press(f);local on=f.checked;S.show("History","History");step(.2);check("all characters in both parts",on and f.checked and f:IsVisible());f.checked=false;press(f);S.show("History","Ledger");step(.2) end end
+    press(tab("All"))
+    check("only three tabs",tab("All") and tab("Sold") and tab("Sales") and not tab("Bought") and not tab("Listed") and not tab("Not sold"))
+    check("all shows what did not sell",visible("Deposit lost")~=nil)
+    click("Sold");check("filter",visible("Deposit lost")==nil and visible("Farmed Cloth")~=nil)
+    tab("All").script.OnClick(tab("All"));step(.2)
+    for _,f in ipairs(frames) do if f.entry and f.entry.lot and f.entry.id==102 and f:IsVisible() then f.script.OnClick(f);step(.2);break end end
+    check("can mark as gone",click("Not in stock") and stock()==0,stock())
+    check("and undo it",click("Back in stock") and stock()==1 and visible("Unsold stock")==nil)
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
     if DUMP_HISTORY or SHOT then
         local log,old=S.log(),S.db.log[S.me]
@@ -1507,7 +1567,12 @@ do
             if g~=0 then table.insert(S.db.log[S.me],{kind="sold",id=i%2==0 and 100 or 102,name="x",qty=1,cost=850000,net=850000+g*10000,cut=50000,at=at,bought=at-DAY*i/3}) end
         end
         for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" and f:IsVisible() then f.script.OnClick(f) end end
-        S.historyChanged();step(.3);if DUMP_HISTORY then drawPage(DUMP_HISTORY) end;if SHOT then drawPage(SHOT("history"));S.setLook("theme","daylight");step(.2);drawPage(SHOT("history-daylight"));S.setLook("theme","ledger");step(.2) end
+        S.historyChanged();step(.3);if DUMP_HISTORY then drawPage(DUMP_HISTORY) end;if SHOT then
+            drawPage(SHOT("ledger"));press(tab("Sold"));drawPage(SHOT("ledger-sold"));press(tab("Sales"));drawPage(SHOT("ledger-sales"));press(tab("All"));S.show("History","History");step(.2);drawPage(SHOT("history"));press(tab("30 days"));drawPage(SHOT("history-month"));press(tab("14 days"))
+            press(tab("History"));drawPage(SHOT("history-menu"));press(tab("History",true))
+            S.setLook("theme","daylight");step(.2);drawPage(SHOT("history-daylight"));S.setLook("theme","ledger");step(.2)
+        end
+        S.show("History","Ledger");step(.2)
         S.db.log[S.me]=old;S.historyChanged()
     end
     -- Speed and size with a long history.
@@ -1522,6 +1587,81 @@ do
     S.historyChanged();local t=os.clock();S.history(false);t=os.clock()-t
     check("long history is quick",t<.2,t)
     S.db.log[S.me],S.db.lots[S.me]=real,realLots;S.historyChanged()
+end
+
+-- Selling to a player in a trade ----------------------------------------------------
+do
+    local log,lots=S.db.log[S.me],S.db.lots[S.me]
+    local function reset(...) S.db.log[S.me]={};S.db.lots[S.me]={...};S.historyChanged() end
+    local function lot(id,cost,age,qty) return {id=id,name=names[id],cost=cost,qty=qty or 1,at=S.now()-age} end
+    local function give(items,theirs,more)
+        fire("TRADE_SHOW");tradeBox={mine=items,theirs=theirs}
+        for k,v in pairs(more or {}) do tradeBox[k]=v end
+        fire("TRADE_ACCEPT_UPDATE",0,1);fire("TRADE_ACCEPT_UPDATE",1,1);tradeBox={};fire("TRADE_ACCEPT_UPDATE",0,0);fire("TRADE_CLOSED");fire("UI_INFO_MESSAGE",1,"Trade complete.");step(.2)
+    end
+    local function item(id,qty) return {id=id,name=names[id],qty=qty} end
+    partner="Buyer";reset(lot(100,900000,60),lot(100,800000,600),lot(102,500000,600))
+    give({item(100)},1000000)
+    local e=S.log()[1]
+    check("a direct sale is recorded without a cut",#S.log()==1 and e.kind=="sold" and e.net==1000000 and e.cut==0 and e.to=="Buyer" and e.trade and e.got>=S.now()-1)
+    check("with the oldest purchase",e.cost==800000 and S.lots()[2].sold==1 and not S.lots()[1].sold,e.cost)
+    check("and said",printed[#printed]:find("to Buyer for 100g. Profit 20g.",1,true)~=nil,printed[#printed])
+    local h=S.history(false);check("it counts in the totals",h.days[S.DAYS].profit==200000 and h.sold==1 and h.cut==0 and h.items[1].gain==200000 and S.collected()==200000)
+    S.show("History","History");step(.2);check("and in History",visible("+20g")~=nil);S.show("History","Ledger");step(.2);check("the ledger names the buyer",visible("Traded to Buyer")~=nil)
+    S.show("Sell");step(.2);click("Collected");step(.2);check("and in Collected",visible("Collected (1)")~=nil and visible("+20g 00s")~=nil);click("All Items")
+    give({item(100),nil,item(102)},2800000)
+    check("different items share the gold by their cost",#S.log()==3 and S.log()[2].net==1800000 and S.log()[1].net==1000000 and S.log()[1].id==102,S.log()[2].net)
+    -- Lost deposits belong to the next sale of the item, whoever bought it.
+    do
+        local t=S.now()
+        local function entry(kind,id,ago,x) local e={kind=kind,id=id,name=names[id],qty=1,at=t-ago};for k,v in pairs(x) do e[k]=v end return e end
+        local function sale(id,ago) return entry("sold",id,ago,{net=900000,cut=50000,cost=800000,bought=t-9000}) end
+        S.db.lots[S.me]={}
+        -- Not in the order of their times, because mail is read later.
+        S.db.log[S.me]={sale(100,1000),entry("expired",100,500,{loss=7}),entry("cancelled",100,2000,{loss=1076}),entry("cancelled",102,2000,{loss=300}),entry("expired",100,3000,{loss=1076}),
+            sale(100,4000),entry("cancelled",100,5000,{loss=44}),entry("cancelled",100,1500,{}),sale(102,2500),entry("sold",100,100,{net=5,cut=0})}
+        S.historyChanged();local h=S.history(false);local l=S.log()
+        check("each sale has the deposits lost before it",h.deposits[l[1]]==2152 and h.deposits[l[6]]==44 and h.deposits[l[9]]==nil and h.deposits[l[10]]==nil,h.deposits[l[1]])
+        S.show("History","Ledger");step(.2)
+        local function press(name) for _,f in ipairs(frames) do if f.kind=="Button" and f.text==name and f:IsVisible() then f.script.OnClick(f);step(.2);return end end end
+        local function titles() -- left to right
+            local list={}
+            for _,f in ipairs(frames) do if f.label and f.arrow and f.kind=="Button" and f:IsVisible() and f.label.text~="" then list[#list+1]=f end end
+            table.sort(list,function(a,b) return a.point[2]<b.point[2] end)
+            for i,f in ipairs(list) do list[i]=f.label.text end return table.concat(list,", ")
+        end
+        press("Sold");check("order of Sold",titles()=="Item, Qty, Paid, Received, Profit, Deposits lost, Note, Held, When",titles())
+        check("lost deposits are shown",visible(S.ink("bad","-21s 52c"))~=nil and visible("Not in stock")==nil)
+        click("Deposits lost");local top;for _,f in ipairs(frames) do if f.entry and f.cells and f:IsVisible() then top=f break end end;check("and can be sorted",top.entry==l[1]);click("Deposits lost");click("Deposits lost")
+        for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
+        press("All");check("order of All",titles()=="Item, Qty, Paid, Received, Profit, What, Note, Held, When",titles())
+        local function places() -- where the columns of the table on screen are
+            local list={}
+            for _,f in ipairs(frames) do if f.entry and f.cells and f:IsVisible() then for i,c in ipairs(f.cells) do list[i]=c.point[2]..":"..c.w end break end end
+            for _,f in ipairs(frames) do if f.label and f.arrow and f.kind=="Button" and f:IsVisible() and f.label.text~="" then list[#list+1]=f.point[2]..":"..f.w end end
+            return list
+        end
+        local all=places();press("Sold");local sold=places();press("Sales");local sales=places()
+        check("order of Sales",titles()=="Item, Sold, Paid each, Received each, Profit each, Deposits lost, Total profit, Held, Last sold",titles())
+        local same=#all==18 and #sold==18 and #sales==18
+        for i=1,18 do if i~=6 and i~=7 and (all[i]~=sold[i] or all[i]~=sales[i]) then same=false end end
+        check("columns stay in place between the tabs",same)
+        check("an item adds up its lost deposits",h.items[1].id==100 and h.items[1].lost==2196 and visible(S.ink("bad","-21s 96c"))~=nil,h.items[1].lost)
+        press("All")
+    end
+    -- What is no sale
+    reset(lot(100,900000,60),lot(102,500000,600))
+    give({item(100)},0);check("a gift",#S.log()==0)
+    give({item(100)},500000,{id=102,name=names[102]});check("a swap",#S.log()==0 and #S.lots()==2)
+    give({item(100)},500000,{gold=100});check("gold both ways",#S.log()==0)
+    give({item(101)},500000);check("something never bought",#S.log()==0)
+    give({item(100),item(101)},500000);check("a mix with something never bought is said",#S.log()==0 and printed[#printed]:find("not in History",1,true)~=nil)
+    give({[7]=item(100)},500000);check("an item that is only shown",#S.log()==0)
+    fire("TRADE_SHOW");tradeBox={mine={item(100)},theirs=900000};fire("TRADE_ACCEPT_UPDATE",0,1);tradeBox={};fire("TRADE_CLOSED");step(.2);check("a cancelled trade",#S.log()==0)
+    S.recordListing({id=101,name=names[101],qty=1,price=600000});give({item(101)},500000)
+    check("something you listed counts without a profit",#S.log()==2 and S.log()[1].id==101 and S.log()[1].cost==nil and S.log()[1].net==500000)
+    give({item(100,1),item(100,2)},2700000);local n=0;for _,x in ipairs(S.log()) do if x.id==100 then n=n+x.qty end end;check("stacks add up",n==3,n)
+    partner=nil;S.db.log[S.me],S.db.lots[S.me]=log,lots;S.historyChanged();S.show("Deals");step(.2)
 end
 
 -- Random suffixes and failures -----------------------------------------------------
@@ -1893,7 +2033,7 @@ do
     local function said(what) for _,f in ipairs(frames) do if f.parent==graph and f:IsVisible() and f.text==what then return f end end end
     check("graph axis has round prices",said("90g") and said("100g") and said("110g") and said("120g") and visible("max 28")~=nil and visible("max 5")~=nil)
     check("the price is compared with its week",visible("7% below")~=nil)
-    check("the graph says how old its price is",visible("Lowest ask, 1h ago")~=nil)
+    check("the graph says how old its price is",visible("Lowest ask, "..math.floor(S.snapshotAge()/3600).."h ago")~=nil)
     check("graph has the original size",graph.w==532 and graph.h==344)
     local lines=0;for _,f in ipairs(frames) do if f.kind=="Line" and f.parent==graph and f:IsVisible() then lines=lines+1 end end
     -- Asks: four flat pieces, three steps and one single hour. Listings: two flat pieces and a peak.
@@ -2118,7 +2258,10 @@ do
     local function sold(id,name,qty,net,cost) return {kind="sold",id=id,name=name,qty=qty,net=net,cost=cost,cut=0,at=S.now(),bought=cost and S.now()} end
     S.db.log[S.me]={};S.historyChanged();step(.2)
     local realLots=S.db.lots[S.me];S.db.lots[S.me]={}
-    click("History");click("Sales by item")
+    S.show("History","History");step(.2)
+    check("nothing sold yet is said",visible("Your best flips appear here once something sold.")~=nil and visible("The items that earn you the most appear here.")~=nil and visible("Sales appear when you open your mailbox or trade")~=nil and visible("No sales in this time")~=nil)
+    if SHOT then drawPage(SHOT("history-empty")) end
+    S.show("History","Ledger");step(.2);click("Sales")
     check("no sales yet",#S.history().items==0 and visible("No sales yet")~=nil and visible("Not in stock")==nil)
     S.db.log[S.me]={sold(100,names[100],1,900000,800000),sold(100,names[100],3,3000000,2300000),sold(nil,names[100],2,5000000),
         sold(101,names[101],1,100000,150000),{kind="expired",id=100,name=names[100],qty=1,loss=500,at=S.now()}}
@@ -2135,7 +2278,9 @@ do
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end
     if SHOT then drawPage(SHOT("history-items")) end
     for _,f in ipairs(frames) do if f.kind=="Button" and f.text=="All" and f:IsVisible() then f.script.OnClick(f) end end;step(.2)
-    check("the other tabs show single sales",visible("Not in stock")~=nil and visible("Total profit")~=nil and visible("Last sold")==nil)
+    check("the other tabs show single sales",visible("Not in stock")~=nil and visible("Received")~=nil and visible("Last sold")==nil)
+    S.show("History","History");step(.2);local many=0;for _,f in ipairs(frames) do if f.kind=="FontString" and f:IsVisible() and strip(f.text)=="+80g" then many=many+1 end end;check("best item and top items agree",many==2,many)
+    check("top items leave out losses and unknown costs",visible("6 sold")~=nil and visible("4 sold")==nil)
     S.db.log[S.me],S.db.lots[S.me]=real,realLots;S.historyChanged();click("Deals");step(.2)
     check("sales are not in deals",visible("Your sales")==nil)
     if DUMP_DEALS then drawPage(DUMP_DEALS) end
@@ -2402,7 +2547,7 @@ do
     end
     -- Favorites
     S.offer=nil;S.refresh();step(.2)
-    local tab;for _,f in ipairs(frames) do if f.menu and f.badge then tab=f end end
+    local tab;for _,f in ipairs(frames) do if f.menu and f.badge and not tab then tab=f end end
     local function press(f) f.script.OnClick(f);step(.2) end
     press(shownRow(953).star);press(shownRow(100).star)
     check("a star is saved",S.isFavorite(953) and S.isFavorite(100) and ThriftyJenkinsDB.favorites[953].name=="Losing Epic Boots" and shownRow(953).star.on and not shownRow(952).star.on)

@@ -92,6 +92,23 @@ local function readTrade()
     got.id,got.name,got.qty,got.cost=id,name,qty,paid
     return got
 end
+-- What you give for gold alone: {items={{id,name,qty}...},gold}, one entry per item. Slot 7 is only shown, not traded.
+local function readSale()
+    local gold=tonumber(S.plain(GetTargetTradeMoney()) or 0) or 0
+    if gold<=0 or (GetPlayerTradeMoney() or 0)>0 then return end
+    local items,by={},{}
+    for slot=1,(MAX_TRADABLE_ITEMS or 6) do
+        if GetTradeTargetItemLink(slot) then return end
+        local id=idOf(S.plain(GetTradePlayerItemLink(slot)))
+        if id then
+            local name,_,n=GetTradePlayerItemInfo(slot)
+            local x=by[id]
+            if not x then x={id=id,name=S.plain(name) or S.itemName(id),qty=0};by[id]=x;items[#items+1]=x end
+            x.qty=x.qty+(S.plain(n) or 1)
+        end
+    end
+    return items[1] and {items=items,gold=gold}
+end
 -- The name of the player in the trade window, as chats have it. On WoW Forever UnitName gives the surname in place of the realm.
 local function partner()
     local names={}
@@ -137,7 +154,7 @@ function S.hideTradeChat()
 end
 local function checkTrade()
     if not trade then return end
-    trade.offer=readTrade()
+    trade.offer,trade.sale=readTrade(),readSale()
     local t=trade.from and S.thread(trade.from)
     if t and t.state=="agreed" and trade.offer and not trade.warned and (trade.offer.id~=t.id or trade.offer.cost>t.offer*trade.offer.qty) then
         trade.warned=true
@@ -152,7 +169,10 @@ S.on("UI_INFO_MESSAGE",function(_,text)
     text=S.plain(text)
     if trade and text and text==ERR_TRADE_COMPLETE then
         local o=trade.offer
-        if o and not (trade.closed and GetTime()-trade.closed>5) then S.recordBuy(o.id,o.name,o.cost,o.qty,trade.from) end
+        if not (trade.closed and GetTime()-trade.closed>5) then
+            if o then S.recordBuy(o.id,o.name,o.cost,o.qty,trade.from)
+            elseif trade.sale then S.recordTrade(trade.sale.items,trade.sale.gold,trade.from) end
+        end
         trade=nil
     end
 end)
@@ -198,13 +218,14 @@ function S.salePrice(id,cost,live)
 end
 
 -- What you have listed, the most profit first: id, name, price for one, qty, and cost and profit for all of it. Those two are
--- missing without a purchase of every copy. sold is true for those whose gold is still on its way. Also returns the profit of all
--- others together, how many of those it leaves out, how many there are, and the profit that is on its way.
+-- missing without a purchase of every copy. sold is true for those whose gold you did not take yet, and ready once it is in the
+-- mailbox. Also returns the profit of all others together, how many of those it leaves out, how many there are, the profit of the
+-- sold ones, and how much of that is ready.
 -- The oldest purchases are the ones on the auction house: first those that sold, then those whose time ends first.
 function S.listed()
     local list,pools={},{}
     local function take(from,sold,order)
-        for _,l in ipairs(from) do list[#list+1]={id=l.id,name=l.name,price=l.price,qty=l.qty,sold=sold,order=l[order],at=#list+1} end
+        for _,l in ipairs(from) do list[#list+1]={id=l.id,name=l.name,price=l.price,qty=l.qty,sold=sold,ready=sold and S.isDelivered(l),order=l[order],at=#list+1} end
     end
     take(S.sales(),true,"at");take(S.listings(),false,"till")
     table.sort(list,function(a,b)
@@ -212,19 +233,25 @@ function S.listed()
         if a.order~=b.order then return a.order<b.order end
         return a.at<b.at
     end)
-    local total,unknown,count,coming=0,0,0,nil
+    -- The purchases of those in the mailbox are already used up.
+    for _,e in ipairs(S.log()) do if e.mail then local l=S.saleRow(e,#list+1);l.sold,l.ready,l.done=true,true,true;list[#list+1]=l end end
+    local total,unknown,count,coming,ready=0,0,0,nil,nil
     for _,l in ipairs(list) do
-        pools[l.id]=pools[l.id] or unsold(l.id)
-        local pool,need,cost=pools[l.id],l.qty,0
-        while need>0 and pool[1] do
-            local p=pool[#pool]
-            local n=math.min(need,p.left)
-            need,cost,p.left=need-n,cost+n*p.lot.cost,p.left-n
-            if p.left==0 then table.remove(pool) end
+        if not l.done then
+            pools[l.id]=pools[l.id] or unsold(l.id)
+            local pool,need,cost=pools[l.id],l.qty,0
+            while need>0 and pool[1] do
+                local p=pool[#pool]
+                local n=math.min(need,p.left)
+                need,cost,p.left=need-n,cost+n*p.lot.cost,p.left-n
+                if p.left==0 then table.remove(pool) end
+            end
+            if need==0 then l.cost=cost end
+            l.profit=l.cost and l.price and S.net(l.price*l.qty)-l.cost or nil
         end
-        if need==0 then l.cost=cost end
-        l.profit=l.cost and l.price and S.net(l.price*l.qty)-l.cost or nil
-        if l.sold then coming=l.profit and (coming or 0)+l.profit or coming
+        if l.sold then
+            coming=l.profit and (coming or 0)+l.profit or coming
+            if l.ready then ready=l.profit and (ready or 0)+l.profit or ready end
         else
             count=count+1
             if l.profit then total=total+l.profit else unknown=unknown+1 end
@@ -236,7 +263,7 @@ function S.listed()
         if a.price~=b.price then return (a.price or 0)>(b.price or 0) end
         return a.at<b.at
     end)
-    return list,total,unknown,count,coming
+    return list,total,unknown,count,coming,ready
 end
 
 -- Gives each copy of an item its own purchase. A copy keeps the one it had, so listing one does not change what the others cost.
