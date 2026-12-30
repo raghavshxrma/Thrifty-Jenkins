@@ -6,6 +6,11 @@ local HOUR,DAY,WEEK=3600,86400,604800
 local REST=.3 -- seconds
 local chart,owner,shownID,shownMarket,shownName
 local since,looked,drawnLive,drawnCheck
+-- The auction house builds its tooltip anew several times a second, and meanwhile the tooltip is hidden or has no place. The
+-- graph sits still through that: it leaves only once the tooltip stayed away for GRACE, moves only once its new place held for
+-- SETTLE, and waits up to PATIENCE for a tooltip without a place before it goes beside the cursor.
+local GRACE,SETTLE,PATIENCE=.1,.15,.3
+local leaving -- since when the tooltip is away
 
 -- "2500x7" is a value repeated 7 times, an empty value is an unknown hour.
 local function expand(str)
@@ -499,7 +504,8 @@ local function besideWindow(size,w,h,margin,gap)
     return margin,below>=above and low-gap-H*size or high+gap,size
 end
 -- For an item tooltip: beside every open one, on the side with room, or beside the cursor when there is none.
-local function place(f)
+-- Returns x, y and size, and true unless this is only a guess because what it belongs to has no place right now.
+local function target(f)
     local scale=UIParent:GetEffectiveScale()
     local w,h=UIParent:GetWidth(),UIParent:GetHeight()
     local margin,gap=8,16
@@ -520,6 +526,7 @@ local function place(f)
     local size=math.min(S.scale()/100,(w-2*margin)/W,(h-2*margin)/H)
     if size<=0 then return end
     local x,y,s
+    local sure=edges(owner)~=nil
     if owner~=GameTooltip then x,y,s=besideWindow(size,w,h,margin,gap) end
     if x then size=s
     elseif right then
@@ -548,9 +555,24 @@ local function place(f)
         if x+W*size>w-margin and cx-gap-W*size>=margin then x=cx-gap-W*size end
         y=cy>h/2 and cy-12-H*size or cy+12
     end
-    x=clamp(x,margin,w-margin-W*size)
-    y=clamp(y,margin,h-margin-H*size)
-    if x==f.px and y==f.py and size==f.size then return end
+    return clamp(x,margin,w-margin-W*size),clamp(y,margin,h-margin-H*size),size,sure
+end
+-- f.fresh is when it got another item, until it has a place for that one.
+local function place(f)
+    local x,y,size,sure=target(f)
+    if not x then return end
+    local now=GetTime()
+    local function near(a,b,c) return a and math.abs(a-x)<1 and math.abs(b-y)<1 and math.abs(c-size)<.005 end
+    if f.fresh then
+        if not sure and owner==GameTooltip and now-f.fresh<PATIENCE then return end
+    else
+        if not sure or near(f.px,f.py,f.size) then f.nx=nil;return end
+        if not near(f.nx,f.ny,f.nsize) then f.nx,f.ny,f.nsize,f.nextAt=x,y,size,now;return end
+        if now-f.nextAt<SETTLE then return end
+    end
+    f.fresh,f.nx=nil,nil
+    f:SetAlpha(1)
+    if near(f.px,f.py,f.size) then return end
     f.px,f.py,f.size=x,y,size
     f:ClearAllPoints();f:SetScale(size)
     f:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",x/size,y/size)
@@ -564,8 +586,9 @@ function S.pageChart(parent,x,y,scale)
     return function(id,name) render(f,id,name) end
 end
 function S.hideChart(anchor)
-    if chart and (not anchor or anchor==owner) then owner,shownID=nil,nil;chart:Hide() end
+    if chart and (not anchor or anchor==owner) then owner,shownID,leaving=nil,nil,nil;chart:Hide() end
 end
+local function tooltipGone() if owner==GameTooltip then leaving=leaving or GetTime() end end
 local function draw()
     drawnLive,drawnCheck=S.live[shownID],S.checking
     render(chart,shownID,shownName)
@@ -579,21 +602,25 @@ S.onTick(function(now)
 end)
 function S.showChart(anchor,id,name)
     if not S.set or not S.set.hoverChart or not id or not S.market then return S.hideChart(anchor) end
+    leaving=nil
     if owner==anchor and shownID==id and shownMarket==S.market then return end
     if not chart then
         chart=build()
-        local wait=0
         -- Comparison tooltips can appear a moment after the item's own.
         chart:SetScript("OnUpdate",function(f,dt)
-            wait=wait-dt
-            if wait<=0 and owner then wait=.05;place(f) end
+            if leaving and GetTime()-leaving>=GRACE then return S.hideChart() end
+            f.wait=f.wait-dt
+            if f.wait<=0 and owner then f.wait=.05;place(f) end
         end)
     end
     if owner~=anchor then chart.cx,chart.cy=GetCursorPosition() end
     owner,shownID,shownMarket,shownName=anchor,id,S.market,name
     since,looked=GetTime(),false
     draw()
-    place(chart)
+    chart.fresh,chart.wait=GetTime(),0
+    -- A tooltip is still being built here, so its graph gets a place with the next frame. Until then it stays unseen, or where
+    -- it was for the item before.
+    if anchor~=GameTooltip then place(chart) elseif not chart:IsShown() then chart:SetAlpha(0) end
     chart:Show()
 end
 -- item(frame) returns the id and name the frame shows right now. A button in a row also gives its row.
@@ -628,11 +655,11 @@ local function onItem(tip)
     local ok,id=pcall(source,tip)
     id=ok and S.plain(id) or link and tonumber(link:match("item:(%d+)"))
     -- Only items the market sells one at a time have a history. Others get no empty graph.
-    if id and S.series(id) then S.showChart(tip,id) else S.hideChart(tip) end
+    if id and S.series(id) then S.showChart(tip,id) else tooltipGone() end
 end
 if GameTooltip and GameTooltip.HookScript then
-    GameTooltip:HookScript("OnHide",S.hideChart)
-    if GameTooltip:HasScript("OnTooltipCleared") then GameTooltip:HookScript("OnTooltipCleared",S.hideChart) end
+    GameTooltip:HookScript("OnHide",tooltipGone)
+    if GameTooltip:HasScript("OnTooltipCleared") then GameTooltip:HookScript("OnTooltipCleared",tooltipGone) end
     if GameTooltip:HasScript("OnTooltipSetItem") then GameTooltip:HookScript("OnTooltipSetItem",onItem)
     elseif TooltipDataProcessor and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item,onItem)

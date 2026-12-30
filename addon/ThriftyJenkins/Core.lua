@@ -74,11 +74,13 @@ frame:SetScript("OnUpdate",function(_,dt)
 end)
 
 -- Money ---------------------------------------------------------------------
-function S.money(copper)
+-- With even, gold always has two digits of silver, so the amounts in a column line up: 32g 00s.
+function S.money(copper,even)
     if not copper then return "--" end
     local sign=copper<0 and "-" or ""
     copper=math.floor(math.abs(copper)+.5)
     local g,s,c=math.floor(copper/10000),math.floor(copper/100)%100,copper%100
+    if even and g>0 and g<1000 then return sign..("%dg %02ds"):format(g,s) end
     if g>=1000 or (s==0 and c==0 and g>0) then return sign..g.."g" end
     if g>0 then return sign..g.."g"..(s>0 and " "..s.."s" or "") end
     if s>0 then return sign..s.."s"..(c>0 and " "..c.."c" or "") end
@@ -159,7 +161,7 @@ S.on("ADDON_LOADED",function(name)
     local db=ThriftyJenkinsDB
     db.settings=db.settings or {}
     for k,v in pairs(S.defaults) do if db.settings[k]==nil then db.settings[k]=v end end
-    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine"}) do db[k]=db[k] or {} end
+    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine","sales"}) do db[k]=db[k] or {} end
     S.db,S.set=db,db.settings
     -- These three types are now one, which starts off only if all of them were off.
     local skip=db.skipKinds

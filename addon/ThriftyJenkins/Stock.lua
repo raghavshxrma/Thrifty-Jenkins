@@ -197,6 +197,48 @@ function S.salePrice(id,cost,live)
     return price,note
 end
 
+-- What you have listed, the most profit first: id, name, price for one, qty, and cost and profit for all of it. Those two are
+-- missing without a purchase of every copy. sold is true for those whose gold is still on its way. Also returns the profit of all
+-- others together, how many of those it leaves out, how many there are, and the profit that is on its way.
+-- The oldest purchases are the ones on the auction house: first those that sold, then those whose time ends first.
+function S.listed()
+    local list,pools={},{}
+    local function take(from,sold,order)
+        for _,l in ipairs(from) do list[#list+1]={id=l.id,name=l.name,price=l.price,qty=l.qty,sold=sold,order=l[order],at=#list+1} end
+    end
+    take(S.sales(),true,"at");take(S.listings(),false,"till")
+    table.sort(list,function(a,b)
+        if a.sold~=b.sold then return a.sold end
+        if a.order~=b.order then return a.order<b.order end
+        return a.at<b.at
+    end)
+    local total,unknown,count,coming=0,0,0,nil
+    for _,l in ipairs(list) do
+        pools[l.id]=pools[l.id] or unsold(l.id)
+        local pool,need,cost=pools[l.id],l.qty,0
+        while need>0 and pool[1] do
+            local p=pool[#pool]
+            local n=math.min(need,p.left)
+            need,cost,p.left=need-n,cost+n*p.lot.cost,p.left-n
+            if p.left==0 then table.remove(pool) end
+        end
+        if need==0 then l.cost=cost end
+        l.profit=l.cost and l.price and S.net(l.price*l.qty)-l.cost or nil
+        if l.sold then coming=l.profit and (coming or 0)+l.profit or coming
+        else
+            count=count+1
+            if l.profit then total=total+l.profit else unknown=unknown+1 end
+        end
+    end
+    table.sort(list,function(a,b)
+        if (a.profit~=nil)~=(b.profit~=nil) then return a.profit~=nil end
+        if a.profit~=b.profit then return a.profit>b.profit end
+        if a.price~=b.price then return (a.price or 0)>(b.price or 0) end
+        return a.at<b.at
+    end)
+    return list,total,unknown,count,coming
+end
+
 -- Gives each copy of an item its own purchase. A copy keeps the one it had, so listing one does not change what the others cost.
 local function share(copies)
     local pool,rest,need=unsold(copies[1].id),{},0

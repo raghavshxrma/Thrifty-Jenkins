@@ -49,6 +49,8 @@ known.SetFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","fo
 known.SetNormalFontObject=known.SetFontObject
 known.SetDisabledFontObject=function(s,f) assert(type(f)=="table" and f.kind=="Font","font object");s.offFont=f.name end
 known.CopyFontObject=function(s,f) assert(type(f)=="table","base font");s.base=f.name end
+known.GetFont=function() return "font.ttf",16,"" end
+known.SetFont=function(s,file,size,flags) assert(file and size>0 and flags);s.tall=size end
 known.SetCheckedTexture=function(s,t) s.checkMark=widget("Texture",s);s.checkMark.texture=t;s.checkMark.layer="CHECKED" end
 known.GetCheckedTexture=function(s) return s.checkMark end
 known.IsEnabled=function(s) return s.enabled end
@@ -171,7 +173,8 @@ ITEM_QUALITY_COLORS={[1]={hex="|cffffffff"},[3]={hex="|cff0070dd"}}
 ERR_CHAT_PLAYER_NOT_FOUND_S="No player named '%s' is currently playing."
 CHAT_IGNORED="%s is ignoring you."
 ERR_TRADE_COMPLETE="Trade complete."
-Enum={AuctionHouseSortOrder={Price=0,Buyout=4},ItemCommodityStatus={Unknown=0,Item=1,Commodity=2}}
+ERR_AUCTION_SOLD_S="A buyer has been found for your auction of %s."
+Enum={AuctionHouseNotification={AuctionSold=4},AuctionHouseSortOrder={Price=0,Buyout=4},ItemCommodityStatus={Unknown=0,Item=1,Commodity=2}}
 local offline={}
 local drawPage -- set once the first chats exist
 local queue={}
@@ -277,6 +280,7 @@ fire("ADDON_LOADED","ThriftyJenkins");fire("PLAYER_LOGIN");step(.3)
 
 -- Money ---------------------------------------------------------------------
 check("money g s",S.money(825000)=="82g 50s",S.money(825000))
+check("money with even silver",S.money(320000,true)=="32g 00s" and S.money(-1090500,true)=="-109g 05s" and S.money(4750,true)=="47s 50c" and S.money(15000000,true)=="1500g")
 check("money negative",S.money(-150)=="-1s 50c",S.money(-150))
 for t,v in pairs({["82g 50s"]=825000,["82.5"]=825000,["82"]=820000,["50s"]=5000,["1g20c"]=10020,["1,000"]=10000000}) do check("parse "..t,S.parseMoney(t)==v,S.parseMoney(t)) end
 for _,t in ipairs({"","abc","g","5x","-5"}) do check("reject "..t,S.parseMoney(t)==nil,S.parseMoney(t)) end
@@ -414,8 +418,28 @@ check("own listing left out",(function() for _,r in ipairs(o.rows) do if r.selle
 check("lowest ask per seller",(function() for _,r in ipairs(o.rows) do if r.seller=="Annie" then return r.price==1000000 and r.qty==2 end end end)())
 check("hidden seller counted",o.hidden==1,o.hidden)
 check("button counts",visible("Whisper all (5)")~=nil)
-local box;for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then box=f end end
 local first=o.amount
+local box,share
+for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then if f.text==S.money(first) then box=f elseif f.text==tostring(S.percent()) then share=f end end end
+do -- The offer as a share of the lowest ask, and what is left if you sell at that ask.
+    local ask=S.lowestAsk(o.item)
+    local function stat(title) for _,f in ipairs(frames) do if f.title and f.value and type(f.title)=="table" and f.title.text==title and f:IsVisible() then return strip(f.value.text) end end end
+    local function type_(str) share.focus=true;share.text=str;share.script.OnTextChanged(share,true);step(.2) end
+    check("the offer box has a share",box~=nil and share~=nil and ask==1000000 and S.percent()==math.floor(first/ask*100+.5),S.percent())
+    type_("70");check("70 offers 70% of the lowest ask",o.amount==700000 and o.typed and box.text=="70g" and share.text=="70",o.amount)
+    local limit=S.maxBuy(ask)
+    check("profit and limit count on the lowest ask",stat("Lowest ask")=="100g" and stat("Profit each")=="+25g" and stat("Pay at most")==S.money(limit) and stat("Resells for")==nil,tostring(stat("Profit each")).." "..tostring(stat("Pay at most")))
+    type_("700");check("more than 100 changes nothing",o.amount==700000 and box.text=="70g");share:ClearFocus();step(.2);check("and the box shows what counts",share.text=="70")
+    type_("0");check("nor does 0",o.amount==700000)
+    type_("7");check("it follows while typing",o.amount==70000 and box.text=="7g",o.amount)
+    type_("");check("empty brings back the suggested offer",o.amount==first and not o.typed and box.text==S.money(first) and share.text=="",o.amount)
+    share:ClearFocus();step(.2);check("and shows its share",share.text==tostring(S.percent()))
+    box.focus=true;box.text="85g";box.commit();step(.2);check("a typed price changes the share",o.amount==850000 and share.text=="85",share.text)
+    local live=S.live[100];S.live[100]={first=1230000,at=S.now()};type_("70");check("uneven prices are rounded down",o.amount==860000 and share.text=="70",o.amount)
+    local r=S.row(o.item);check("the list keeps the careful estimate",r.resale==S.resale(o.item) and r.resale<1230000 and r.max==S.maxBuy(r.resale) and S.askQuote(o.item,o.amount).max>r.max,r.resale)
+    share:ClearFocus();step(.2);S.live[100]=live
+    S.setOffer(first);o.typed=nil;step(.2);GameTooltip:Hide()
+end
 box.focus=true;box.text="70g";click("Whisper all")
 check("typed offer applies before sending",o.amount==700000 and not S.sending and #chat==0,o.amount)
 box.focus=true;box.text="junk";click("Whisper all")
@@ -659,7 +683,7 @@ do
             local o=font(f)
             x=x+(f.shift or 0)*f:GetEffectiveScale()
             if f.inset or f.kind=="EditBox" and h<30 then local d=(f.inset or 7)*f:GetEffectiveScale();x,w,y=x+d,w-2*d,y+(h-12)/2;h=12 end
-            line("text",f.color or o and o.color or {1,1,1},(f.text:gsub("\n"," ")),o and (o.base=="GameFontHighlightLarge" and "L" or o.base=="GameFontHighlightSmall" and "S") or "")
+            line("text",f.color or o and o.color or {1,1,1},(f.text:gsub("\n"," ")),o and (o.tall and "XL" or o.base=="GameFontHighlightLarge" and "L" or o.base=="GameFontHighlightSmall" and "S") or "")
         end end
         if not f.flat then words() end
         for _,k in ipairs(kids[f] or {}) do draw(k,clip) end
@@ -1208,6 +1232,99 @@ do
     C_Item.GetItemGUID=realGUID;S.sale.status=nil
     S.db.lots[S.me]={lot(1400000,60,1,1)};S.scanBags();check("an item without a purchase left is not a flip",#S.sale.rows==0)
     S.db.lots[S.me],bags,books[100]=real,realBags,realBook;S.scanBags();step(121)
+end
+-- What is listed, and what it can earn
+do
+    local mine,lots,at,status=S.db.mine[S.me],S.db.lots[S.me],S.atAH,S.sale.status
+    local now,sales,owned,seenMail=S.now(),S.db.sales[S.me],browse.owned,S.db.seen[S.me]
+    names[205]="Enchanted Water";S.db.sales[S.me]={}
+    local function has(id,price,qty,left) return {id=id,name=names[id],price=price,qty=qty or 1,till=now+left} end
+    local function lot(id,cost,age,qty,sold) return {id=id,name=names[id],cost=cost,qty=qty or 1,sold=sold,at=now-age} end
+    local function row(name) for _,f in ipairs(frames) do if f.entry and f.entry.sold~=nil and f:IsVisible() and f.cells and strip(f.cells[1].text)==name then return f end end end
+    local function big() for _,f in ipairs(frames) do if f.kind=="FontString" and f.font and _G[f.font].tall and f:IsVisible() then return strip(f.text),f.text end end end
+    local function collected() local last;for _,f in ipairs(frames) do if f.kind=="FontString" and f.font and _G[f.font].tall and f:IsVisible() then last=f end end return strip(last.text),last.text end
+    local logs=S.db.log[S.me];S.db.log[S.me]={};S.historyChanged()
+    S.atAH=false;S.db.mine[S.me]={};S.db.lots[S.me]={};click("Sell");step(.2)
+    check("nothing collected yet",collected()=="0g" and visible("Profit collected today")~=nil and visible("No sales yet today.")~=nil,collected())
+    check("no listings known yet",visible("Nothing listed that I know of")~=nil and big()=="--",big())
+    S.atAH=true;S.refresh();step(.2);check("nothing listed on the right",visible("Items you list appear here with their profit.")~=nil)
+    -- Two librams bought at 140g and 120g, one more in the bags at 130g, a loss, a stack and something that was not bought.
+    S.db.mine[S.me]={has(100,1500000,1,9000),has(100,1600000,1,5000),has(102,1000000,1,8000),has(205,10000,20,7000),has(101,500000,1,7000)}
+    S.db.lots[S.me]={lot(100,1300000,60),lot(100,1200000,3600),lot(100,1400000,7200),lot(100,900000,9000,1,1),lot(102,1100000,60),lot(205,5000,60,15),lot(205,4000,90,5)}
+    S.refresh();step(.2)
+    local list,total,unknown=S.listed()
+    local by={};for _,l in ipairs(list) do by[l.id.."@"..l.price]=l end
+    check("the oldest purchase belongs to the oldest listing",by["100@1600000"].cost==1400000 and by["100@1500000"].cost==1200000,by["100@1600000"].cost)
+    check("profit after the cut",by["100@1600000"].profit==120000 and by["100@1500000"].profit==225000 and by["102@1000000"].profit==-150000)
+    check("a stack counts every unit and purchase",by["205@10000"].cost==95000 and by["205@10000"].profit==95000,by["205@10000"].cost)
+    check("without a purchase there is none",by["101@500000"].profit==nil and unknown==1 and list[#list].id==101)
+    check("the total is all of them",total==120000+225000-150000+95000 and list[1].price==1500000,total)
+    local n,raw=big();check("a big green number",n=="+29g 00s" and raw==S.ink("good","+29g 00s") and visible("Potential profit")~=nil,n)
+    check("it says what it leaves out",visible("If 4 of 5 sell. The cost of the rest is not known.")~=nil and visible("Listed on the auction house: 5")~=nil)
+    local function cells(name) local t={};for i=2,4 do t[i-1]=strip(row(name).cells[i].text) end return table.concat(t," ") end
+    check("each listing has what it cost, its price and profit",cells(names[102])=="110g 100g -15g 00s" and cells("20x Enchanted Water")=="47s 50c 1g +9g 50s" and cells(names[101])=="-- 50g --",cells("20x Enchanted Water"))
+    check("the columns are named",visible("Bought")~=nil and visible("Selling")~=nil and click("Bought") and click("Bought") and click("Bought"))
+    if SHOT then drawPage(SHOT("sell-listed")) end
+    for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.entry and f.entry.sold~=nil then f.script.OnEnter(f);f.script.OnLeave(f) end end
+    row(names[102]).script.OnClick(row(names[102]))
+    S.db.mine[S.me]={has(102,1000000,1,8000)};S.refresh();step(.2);n,raw=big();check("a loss is not green",n=="-15g 00s" and raw==S.ink("bad","-15g 00s") and visible("If it sells, after the 5% cut.")~=nil,n)
+    S.db.mine[S.me]={has(101,500000,1,8000)};S.refresh();step(.2);check("nothing to add up",big()=="--" and visible("It is not known what you paid for these.")~=nil)
+    do -- One sells: its row fades until the gold is in the mail.
+        local function over(name) local r=row(name);return r and strip(r.cells[3].text)=="Sold" and cells(name) or nil end
+        local function buyer(name) fire("CHAT_MSG_SYSTEM","A buyer has been found for your auction of "..name..".") step(.2) end
+        local function up(id,price,auction,status,qty) return {auctionID=auction,itemKey={itemID=id},itemLink=itemLink(id),status=status or 0,quantity=qty or 1,buyoutAmount=price,timeLeftSeconds=7200} end
+        local function later() for _,x in ipairs(S.sales()) do x.at=x.at-10 end end
+        S.atAH=false;S.db.lots[S.me]={lot(100,1300000,60),lot(100,1200000,3600),lot(100,1400000,7200),lot(102,1100000,60)}
+        browse.owned={up(100,1500000,1),up(100,1600000,2),up(102,1200000,3),up(101,500000,4)};fire("OWNED_AUCTIONS_UPDATED");step(.2)
+        local _,before=S.listed();check("nothing sold yet",over(names[102])==nil and visible("Sold")==nil and #S.sales()==0)
+        buyer(names[102])
+        check("a sold item says what it brings",over(names[102])=="110g Sold +4g 00s" and #S.sales()==1 and #S.listings()==3,over(names[102]))
+        local r=row(names[102]);check("in a faded row with a bright profit",r.cells[1].alpha==.55 and r.icon.alpha==.55 and r.cells[2].alpha==.55 and r.cells[3].alpha==1 and r.cells[4].alpha==1 and r.cells[3].text==S.ink("good","Sold") and r.cells[4].text==S.ink("good","+4g 00s"))
+        r=row(names[101]);check("the others stay as they are",(r.cells[1].alpha or 1)==1 and (r.icon.alpha or 1)==1 and cells(names[101])=="-- 50g --")
+        local _,after,_,left,coming=S.listed();check("it no longer counts as potential",after==before-40000 and left==3 and coming==40000 and collected()=="0g" and visible("+4g 00s")~=nil and visible("is on its way.")~=nil and visible("Listed on the auction house: 3")~=nil,after)
+        fire("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",4,names[102],3);step(.2);check("told twice, sold once",#S.sales()==1 and #S.listings()==3)
+        if SHOT then drawPage(SHOT("sell-sold")) end
+        for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.entry and f.entry.sold then f.script.OnEnter(f);f.script.OnLeave(f) end end
+        -- Two of the same: a message without a number picks the cheaper one, and the auction house knows better.
+        later();buyer(names[100]);local s=S.sales()[2];check("the cheaper of two",s.price==1500000 and s.auction==1,s.price)
+        browse.owned={up(100,1500000,1),up(100,1600000,2,1),up(102,1200000,3,1),up(101,500000,4)};fire("OWNED_AUCTIONS_UPDATED");step(.2)
+        check("the auction house corrects it",#S.sales()==2 and S.sales()[2].auction==2 and S.sales()[2].price==1600000 and #S.listings()==2,#S.sales())
+        local list=S.listed();local got;for _,l in ipairs(list) do if l.sold and l.id==100 then got=l end end
+        check("a sold copy is the one bought first",got.cost==1400000 and got.profit==120000,got.cost)
+        later();fire("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",4,names[101],4);fire("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",1,names[100],1);step(.2)
+        check("without a purchase it is only sold",over(names[101])=="-- Sold --",over(names[101]))
+        check("other notices are no sale",#S.sales()==3 and #S.listings()==1);buyer("Somebody Else's Hat");check("nor is an item you did not list",#S.sales()==3)
+        -- The gold arrives.
+        local logged,box=#S.log(),mailbox
+        S.db.seen[S.me]={}
+        mailbox={{sold=names[102],bid=1200000,deposit=500,fee=60000,money=1140500,expires=server+30*86400}};fire("MAIL_INBOX_UPDATE");step(.2)
+        check("the mail ends the row",row(names[102])==nil and #S.sales()==2 and #S.log()==logged+1 and S.log()[1].net-S.log()[1].cost==40000,#S.sales())
+        local sum,raw=collected();check("and counts as collected",sum=="+4g 00s" and raw==S.ink("good","+4g 00s") and visible("From 1 sale.")~=nil and S.log()[1].got==S.now(),sum)
+        do -- The day counts from when you got the gold, and other days and unknown costs do not add up.
+            local log,sold=S.log(),S.log()[1]
+            local midnight=date("*t",S.now());midnight.hour,midnight.min,midnight.sec,midnight.isdst=0,0,0,nil;midnight=time(midnight)
+            sold.at=midnight-3600;check("sold last night, collected today",S.collected()==40000)
+            table.insert(log,1,{kind="sold",name="Cloth",qty=2,net=5000,cut=250,at=sold.at,got=S.now()})
+            table.insert(log,1,{kind="expired",id=102,name=names[102],qty=1,loss=500,at=S.now()})
+            local a,b,c=S.collected();check("sales without a purchase and lost deposits add nothing",a==40000 and b==3 and c==1,a)
+            log[#log+1]={kind="sold",id=102,name=names[102],qty=1,net=30000,cut=0,cost=10000,bought=1,at=midnight-7200,got=midnight-1}
+            check("yesterday's do not count",S.collected()==40000)
+            table.remove(log);sold.got=midnight-1;a,b,c=S.collected();check("nor does today's own when it came yesterday",a==0 and b==2 and c==0,a)
+            sold.got,sold.at=nil,S.now();check("older versions kept only the day of the sale",S.collected()==40000)
+            table.remove(log,1);table.remove(log,1);sold.got=S.now();S.historyChanged()
+        end
+        if SHOT then step(.2);drawPage(SHOT("sell-collected")) end
+        fire("MAIL_INBOX_UPDATE");check("only its own",#S.sales()==2)
+        browse.owned={};fire("OWNED_AUCTIONS_UPDATED");step(.2);check("the gold can be on its way after the auction is gone",#S.sales()==2 and #S.listings()==0 and visible("Nothing listed")==nil)
+        for _,x in ipairs(S.sales()) do x.at=x.at-7300 end;mailbox={};fire("MAIL_INBOX_UPDATE");step(.2)
+        check("mail that was emptied before ends it too",#S.sales()==0 and row(names[100])==nil)
+        for _=1,#S.log()-logged do table.remove(S.log(),1) end;S.historyChanged()
+        S.db.log[S.me]=logs;S.historyChanged()
+        mailbox=box;browse.owned=owned;S.db.sales[S.me],S.db.seen[S.me]=sales,seenMail
+    end
+    -- The left side ends before the right one begins.
+    for _,f in ipairs(frames) do if f.kind=="Button" and f:IsVisible() and f.text:find("^Nothing ready to list") then check("the left side is narrower",f.w<=598) end end
+    S.db.mine[S.me],S.db.lots[S.me],S.atAH,S.sale.status=mine,lots,at,status;names[205]=nil;S.refresh();step(.2)
 end
 -- Undercuts -----------------------------------------------------------------------
 do
@@ -1889,7 +2006,7 @@ do
     S.atAH=false;tip.script.OnTooltipSetItem(tip);check("no graph away from the auction house",not graph:IsVisible())
     S.atAH=true
     for _,r in ipairs({{100,300,200,150},{780,300,200,150},{0,300,1000,150},{0,0,1000,700}}) do
-        tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.2)
+        tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.5)
         local p=graph.point
         check("tooltip graph on screen",graph:IsVisible() and p[4]>=0 and (p[4]+graph.w)*graph:GetScale()<=1000 and p[5]>=0 and (p[5]+graph.h)*graph:GetScale()<=700,p[4]..","..p[5])
         if r[3]==200 then check("graph beside the tooltip",p[4]*graph:GetScale()>=r[1]+r[3] or (p[4]+graph.w)*graph:GetScale()<=r[1],p[4]) end
@@ -1897,7 +2014,7 @@ do
     for _,size in ipairs({60,104}) do
         S.set.scale=size
         for _,r in ipairs({{100,300,200,150},{780,300,200,150},{0,300,1000,150}}) do
-            tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.2)
+            tip.rect=r;tip.script.OnTooltipSetItem(tip);step(.5)
             local p,k=graph.point,graph:GetScale()
             local x,y,w,h=p[4]*k,p[5]*k,graph.w*k,graph.h*k
             check("sized graph on screen",k<=size/100 and x>=0 and x+w<=1000.01 and y>=0 and y+h<=700.01,x..","..y)
@@ -1905,7 +2022,36 @@ do
         end
     end
     S.set.scale=100;S.refresh();step(.2)
-    tip.script.OnTooltipCleared(tip);check("graph hides with the tooltip",not graph:IsVisible())
+    do -- The auction house builds its tooltip anew all the time. The graph must not notice.
+        tip.rect={100,300,200,150};step(.5)
+        local still,moves,hides,draws=graph.point,0,0,0
+        local hide,setPoint=rawget(graph,"Hide"),rawget(graph,"SetPoint")
+        rawset(graph,"Hide",function(s) hides=hides+1;s.shown=false end)
+        rawset(graph,"SetPoint",function(s,...) moves=moves+1;s.point={...} end)
+        for i=1,40 do
+            -- Cleared, hidden, without a place for one refresh or several, or with only half its lines.
+            tip.script.OnTooltipCleared(tip);tip.script.OnHide(tip)
+            tip.rect=i%5==0 and {100,400,120,50} or i%3==0 and {} or i%7<2 and {} or {100,300,200,150}
+            tip.script.OnTooltipSetItem(tip);step(.1)
+            if not graph:IsVisible() or (graph.alpha or 1)<1 then draws=draws+1 end
+        end
+        check("the graph does not flicker",moves==0 and hides==0 and draws==0 and graph.point==still,moves.." moves, "..hides.." hides, "..draws.." unseen")
+        tip.rect={};for _=1,20 do tip.script.OnTooltipSetItem(tip);step(.1) end
+        check("also when the tooltip has no place for long",moves==0 and graph:IsVisible(),moves)
+        tip.rect={500,300,200,150};step(.5);check("it still follows a tooltip that moves, in one go",moves==1,moves)
+        -- Another item, whose tooltip has no place yet.
+        rawset(tip,"GetItem",function() return "x",itemLink(101) end);tip.rect={};tip.script.OnTooltipCleared(tip);tip.script.OnTooltipSetItem(tip);step(.1)
+        check("the next item shows where the last one was",graph:IsVisible() and moves==1 and visible("50g")~=nil,moves)
+        tip.rect={100,300,200,150};step(.1);check("then beside its own tooltip",moves==2,moves)
+        rawset(graph,"Hide",hide);rawset(graph,"SetPoint",setPoint)
+        tip.script.OnHide(tip);step(.3);check("it leaves with the tooltip",not graph:IsVisible())
+        -- The first one waits for the tooltip, and goes beside the cursor only if that takes too long.
+        tip.rect={};tip.script.OnTooltipSetItem(tip);step(.1);check("unseen without a place",(graph.alpha or 1)==0)
+        tip.rect={100,300,200,150};step(.1);check("seen once it has one",(graph.alpha or 1)==1 and graph.point[4]*graph:GetScale()>=300,graph.point[4])
+        S.hideChart();tip.rect={};tip.script.OnTooltipSetItem(tip);step(.6);check("beside the cursor when it never gets one",graph:IsVisible() and (graph.alpha or 1)==1);S.hideChart()
+        rawset(tip,"GetItem",function() return "x",itemLink(100) end);tip.rect={100,300,200,150};tip.script.OnTooltipSetItem(tip);step(.2)
+    end
+    tip.script.OnTooltipCleared(tip);step(.3);check("graph hides with the tooltip",not graph:IsVisible())
     rawset(tip,"GetItem",function() return "x","|Hitem:555|h" end);tip.script.OnTooltipSetItem(tip);check("no empty graph on tooltips",not graph:IsVisible())
     S.atAH=false
     local d=S.data[S.market];local keep=d.chart;d.chart=nil;S.series(1)

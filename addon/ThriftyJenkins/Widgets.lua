@@ -409,7 +409,8 @@ end
 -- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
 -- its title for every row. open(entry) false hides the box of a row that cannot be checked.
 local HEAD=24
-local function list(parent,x,y,h,columns,fill,click,item,check_)
+-- fade(entry) can return how many of the first columns to fade, with the icon.
+local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
     local l={rows={},offset=0,data={},view={},heads={},count=0}
     local width=0
     for _,c in ipairs(columns) do width=width+c[2] end
@@ -569,6 +570,11 @@ local function list(parent,x,y,h,columns,fill,click,item,check_)
                     r.fold:SetShown(open~=nil);r.fold.set(open and "up" or "down",open and "head" or "muted")
                 end
                 for j,v in ipairs({fill(e)}) do r.cells[j]:SetText(v) end
+                if fade then
+                    local faded=fade(e) or 0
+                    for j,t in ipairs(r.cells) do t:SetAlpha(j<=faded and .55 or 1) end
+                    if r.icon then r.icon:SetAlpha(faded>0 and .55 or 1) end
+                end
             end
         end
     end
@@ -593,7 +599,7 @@ local function empty(parent,x,y,w)
     f:Hide()
     return f
 end
-local function profit(n) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n)) or "--" end
+local function profit(n,even) return n and color(n>=0 and "good" or "bad",(n>0 and "+" or "")..S.money(n,even)) or "--" end
 
 S.ui={text=text,para=para,rect=rect,panel=panel,backdrop=backdrop,hint=hint,help=help,light=light,button=button,round=round,segments=segments,edit=edit,search=search,coins=coins,guarded=guarded,
     show=show,check=check,icon=icon,stat=stat,progress=progress,scrollbar=scrollbar,list=list,empty=empty,chevron=chevron,color=color,profit=profit,

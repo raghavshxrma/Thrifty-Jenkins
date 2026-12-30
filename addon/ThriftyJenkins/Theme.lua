@@ -131,7 +131,8 @@ end
 
 -- Fonts ------------------------------------------------------------------------
 -- One shared font per role and size. Coloring it recolors every text that uses it.
-local BASE={S="GameFontHighlightSmall",M="GameFontHighlight",L="GameFontHighlightLarge"}
+local BASE={S="GameFontHighlightSmall",M="GameFontHighlight",L="GameFontHighlightLarge",XL="GameFontHighlightLarge"}
+local HEIGHT={XL=24} -- sizes the game has no font for
 local fonts={}
 function S.font(role,size)
     role,size=role or "text",size or "S"
@@ -140,6 +141,10 @@ function S.font(role,size)
         local f=CreateFont(name)
         fonts[name]=f
         f:CopyFontObject(_G[BASE[size]])
+        if HEIGHT[size] then
+            local file,_,flags=f:GetFont()
+            if file then f:SetFont(file,HEIGHT[size],flags or "") end
+        end
         S.paint(function()
             local c=S.theme[role]
             f:SetTextColor(c[1],c[2],c[3],1)

@@ -112,12 +112,19 @@ function S.maxBuy(resale)
     local net=S.net(resale)
     return math.floor(math.min(net/(1+S.set.minROI/100),net-S.set.minProfit))
 end
-function S.offerQuote(item,offer)
-    local resale=S.resale(item)
+local function quote(resale,offer)
     if not resale or not offer or offer<=0 then return end
     local profit=S.net(resale)-offer
     return {resale=resale,offer=offer,profit=profit,roi=profit/offer*100,max=S.maxBuy(resale)}
 end
+function S.offerQuote(item,offer) return quote(S.resale(item),offer) end
+function S.lowestAsk(item)
+    local live=item and S.live[item.id]
+    return live and live.first or item and item.ask
+end
+-- The same if you sell at the lowest ask of now, for the item you are making an offer on. What counts as a deal uses the
+-- careful estimate above.
+function S.askQuote(item,offer) return quote(S.lowestAsk(item),offer) end
 
 -- Returns a candidate, or nil, the reason the item was left out, and which setting did it (see S.hiddenText).
 -- The offer starts at First offer % and goes down until it meets the minimums and the budget.
@@ -128,8 +135,7 @@ function S.evaluate(item)
     if not resale then return nil,"No recent sales" end
     if item.sold<math.max(1,S.set.minSold) then return nil,"Too few sales","slow" end
     if item.listed>item.sold*14 then return nil,"More than two weeks of supply" end
-    local live=S.live[item.id]
-    local ask=live and live.first or item.ask
+    local ask=S.lowestAsk(item)
     local max=S.maxBuy(resale)
     local lowest=ask*S.set.lowPct/100
     -- Keep a little room below the limit for a counteroffer.
@@ -285,8 +291,7 @@ function S.row(item)
     elseif S.mixed(item) then why="Prices mix different random suffixes"
     else c,why=S.evaluate(item) end
     if c then return c end
-    local live=S.live[item.id]
-    local ask=live and live.first or item.ask
+    local ask=S.lowestAsk(item)
     local resale=ask and not S.mixed(item) and S.resale(item)
     if resale then
         local lowest=ask*S.set.lowPct/100

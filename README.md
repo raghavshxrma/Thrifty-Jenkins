@@ -20,13 +20,16 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | --- | --- |
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
-| Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. |
+| Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
 | Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. |
 | History | Profit today, this week and in total, return, win rate and unsold stock, with every purchase, listing and sale below. **Sales by item** adds them up: copies sold, average profit on each and total profit. |
 | Settings | The cogwheel at the top right. Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
+- **Offer each** beside the sellers is what every checked one is offered. Below it are the lowest ask now, your profit if you sell at that price, and
+  the most to pay so that you still meet your minimums. Type 70 in **% of lowest ask** to offer 70% of it, or empty that box for the suggested offer.
+  A chat takes **Your limit** and **Profit** from there. The list above, and what counts as a deal, use **Resells for**, a more careful estimate.
 - Hover over the **?** above the list to see how many deals it shows and how many items each kind of setting hides. Items without recent sales or
   with too much supply are not counted.
 - **Scan** above the list updates **Lowest ask** for every item in it, deals or favorites, with what the auction house shows now. It looks up 100
@@ -89,6 +92,12 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - A seller who said no to your offer is skipped for that item for 90 days after your last whisper about it, also at a higher offer. Other items are
   not affected. It is lifted when they name a price without a no, or say yes to a new offer. You can still make one from Chats. Someone
   who answers that the item is already sold is not skipped.
+- **Potential profit** on the Sell tab is what you make if everything you have listed sells at your price, after the 5% cut and what you paid. Items
+  without a purchase show no profit and are not counted. Your listings are read when you open the auction house and stay visible after you leave.
+  When one sells, its row fades, with **Sold** as its price and the profit in green. It goes away once its gold is in your mailbox and you open it. Such rows do
+  not count towards Potential profit any more; their profit is shown as on its way under **Profit collected today**.
+- **Profit collected today** adds up the sales whose gold you found in your mailbox today, on this character. An item that sold yesterday counts today if
+  you open the mailbox today. **Today** on the History tab goes by the day the sale arrived and also takes off lost deposits, so the two can differ.
 - Empty the three price boxes on the Sell tab to go back to the suggested price. Tab moves to the next box.
 - **Undercuts** lists the auctions of your character, the undercut ones first. Click one to open the sellers below it, each with their price and how
   much less that is, and then those who ask exactly the same as you. The number on the tab is how many are undercut. The same price does not count as that. At the auction house it is checked again every minute while the window is open, on any

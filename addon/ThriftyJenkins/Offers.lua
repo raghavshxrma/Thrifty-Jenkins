@@ -152,6 +152,24 @@ function S.setOffer(amount)
     mark(o)
     S.refresh()
 end
+-- The offer as a share of the lowest ask, in whole percent, or nil. nil in setPercent brings back the suggested offer.
+function S.percent()
+    local o=S.offer
+    local ask=o and S.lowestAsk(o.item)
+    return ask and o.amount and math.floor(o.amount/ask*100+.5) or nil
+end
+function S.setPercent(n)
+    local o=S.offer
+    local ask=o and S.lowestAsk(o.item)
+    if not ask or S.sending or S.bulk then return end
+    if n then
+        if n>=1 and n<=100 then S.setOffer(math.max(100,S.nice(ask*n/100))) end
+        return
+    end
+    o.amount,o.typed=S.row(o.item).offer,nil
+    mark(o)
+    S.refresh()
+end
 function S.toggleSeller(row)
     if S.sending or S.bulk or row.skip then return end
     row.off=row.pick or nil
@@ -159,9 +177,9 @@ function S.toggleSeller(row)
     S.refresh()
 end
 
--- What one copy resells for and the most to pay for it, for a chat with an item, an offer and maybe their price.
+-- What one copy sells for at the lowest ask and the most to pay for it, for a chat with an item, an offer and maybe their price.
 function S.setLimits(t,item)
-    local q=S.offerQuote(item or S.items and S.items[t.id],t.offer)
+    local q=S.askQuote(item or S.items and S.items[t.id],t.offer)
     t.resale=q and q.resale or t.offer
     t.max=math.min(math.max(q and q.max or 0,t.offer),t.ask or math.huge)
 end

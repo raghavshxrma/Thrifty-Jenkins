@@ -4,7 +4,7 @@ local DAY=86400
 local LIMIT=2000
 
 -- Entries, newest first. kind is sold, listed, expired or cancelled. Purchases live in S.lots().
--- sold: net (after the cut), cut, and cost and bought when the purchase is known.
+-- sold: net (after the cut), cut, got (when you opened the mailbox with its gold), and cost and bought when the purchase is known.
 -- expired, cancelled: loss, the deposit you did not get back, for flips listed here.
 function S.log()
     S.db.log[S.me]=S.db.log[S.me] or {}
@@ -28,6 +28,21 @@ function S.gain(e)
     if e.kind=="sold" then return e.cost and e.net-e.cost end
     return e.loss and -e.loss
 end
+-- What the sales brought whose gold reached you today: the profit, the copies sold, and how many of them count towards the profit.
+function S.collected()
+    local d=date("*t",S.now())
+    d.hour,d.min,d.sec,d.isdst=0,0,0,nil
+    local start,profit,sold,known=time(d),0,0,0
+    for _,e in ipairs(S.log()) do
+        -- Entries are in the order they were recorded. Older versions did not keep the time.
+        if e.got and e.got<start then break end
+        if e.kind=="sold" and (e.got or e.at)>=start then
+            sold=sold+e.qty
+            if e.cost then profit,known=profit+S.gain(e),known+e.qty end
+        end
+    end
+    return profit,sold,known
+end
 function S.lotLeft(l) return l.gone and 0 or l.qty-(l.sold or 0) end
 
 function S.recordListing(p)
@@ -38,7 +53,7 @@ local function recordSale(name,qty,net,cut,at)
     local done,earned=0,0
     local function part(n,lot)
         local function share(total) return math.floor((done+n)*total/qty)-math.floor(done*total/qty) end
-        local e={kind="sold",id=lot and lot.id,name=name,qty=n,net=share(net),cut=share(cut),at=at}
+        local e={kind="sold",id=lot and lot.id,name=name,qty=n,net=share(net),cut=share(cut),at=at,got=S.now()}
         if lot then
             e.cost,e.bought=lot.cost*n,lot.at
             lot.sold=(lot.sold or 0)+n
@@ -110,7 +125,7 @@ local function readMail(i,subject,money,cod)
         local net=money and money>0 and money-deposit or gross and gross-fee
         qty=math.max(1,S.plain(qty) or 1)
         if not net or net<=0 then return end
-        return table.concat({"sold",name,net,qty},"|"),function(at) return 1,recordSale(name,qty,net,fee,at) end
+        return table.concat({"sold",name,net,qty},"|"),function(at) S.saleArrived(name,qty,net+fee,at) return 1,recordSale(name,qty,net,fee,at) end
     end
     local why=not kind and (cod or 0)==0 and returned(subject)
     if not why then return end

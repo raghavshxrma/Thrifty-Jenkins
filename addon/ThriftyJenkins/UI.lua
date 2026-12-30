@@ -44,7 +44,7 @@ local function buildDeals(p)
         {"7D avg",62,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
         {"Resells for",74,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
         {"Your offer",72,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
-        {"Profit",70,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut.",right=true},
+        {"Profit",70,function(c) return c.profit end,"What you make on each copy at that offer if it sells for the price under Resells for, after the 5% cut.",right=true},
         {"ROI",42,function(c) return c.roi end,"Profit compared to what you pay.",right=true},
         {"Sold/day",60,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
         {"Listed",48,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
@@ -82,8 +82,11 @@ local function buildDeals(p)
     -- The picked item and its sellers
     local chosen=CreateFrame("Frame",nil,p);chosen:SetPoint("TOPLEFT",10,-316);chosen:SetSize(640,202)
     local icon=U.icon(chosen,2,-1,28)
-    local name=text(chosen,40,-1,590,"","text","M")
-    local about=text(chosen,40,-17,590,"","muted")
+    local name=text(chosen,40,-1,430,"","text","M")
+    local about=text(chosen,40,-17,430,"","muted")
+    local hide=button(chosen,478,-2,162,"Hide this item for a day",function()
+        if S.offer and not S.sending and not S.bulk then S.db.hidden[S.offer.id]=S.now();S.offer=nil;S.rerank() end
+    end,"ghost")
     local function before(r) return S.offer and S.askedBefore(S.offer.id,r.seller) end
     local function ago(seconds)
         if seconds<3600 then return math.max(1,math.floor(seconds/60)).."m ago" end
@@ -115,12 +118,20 @@ local function buildDeals(p)
         local v=S.parseMoney(self:GetText())
         if v and v>0 then S.setOffer(v) end
     end)
-    local resells=U.stat(offer,14,-42,86,"Resells for","What one copy should resell for, before the 5% cut.")
-    local gain=U.stat(offer,102,-42,86,"Profit each","After the 5% auction house cut.")
-    local most=U.stat(offer,190,-42,90,"Pay at most","The highest price that still meets your minimum profit and return.")
+    local lowest=U.stat(offer,14,-42,86,"Lowest ask","The cheapest listing now. The two numbers beside it expect you to sell at this price.")
+    local gain=U.stat(offer,102,-42,86,"Profit each","What you make on each copy if you sell it at the lowest ask, after the 5% auction house cut.")
+    local most=U.stat(offer,190,-42,90,"Pay at most","The highest price that still meets your minimum profit and return if you sell at the lowest ask.")
     local bar=U.progress(offer,14,-81,262)
     local status=para(offer,14,-90,262,38,"","muted")
-    local send=button(offer,14,-130,262,"Whisper all",U.guarded(amount,function() if S.sending then S.stopSending() else S.whisperAll() end end),"primary",32)
+    text(offer,14,-134,130,"% of lowest ask","text")
+    local percent=U.edit(offer,146,-128,130,function() end)
+    percent:SetNumeric(true);percent:SetMaxLetters(3);percent:SetTextInsets(7,24,0,0)
+    text(percent,106,-7,16,"%","muted",nil,"RIGHT")
+    -- What was typed may not count, so show the real share again.
+    percent.left=S.refresh
+    percent:SetScript("OnTextChanged",function(self,user) if user then S.setPercent(tonumber(self:GetText())) end end)
+    hint(percent,"Offer a share of the lowest ask",function() return {"Type 70 to offer 70%. Offer each changes with it, rounded down to an even price.","Empty the box to go back to the suggested offer."} end)
+    local send=button(offer,14,-160,262,"Whisper all",U.guarded(amount,function() if S.sending then S.stopSending() else S.whisperAll() end end),"primary",32)
     hint(send,"Whisper every seller marked green",function()
         local o=S.offer
         if not o or not o.rows[1] then return {"Click an item first."} end
@@ -128,9 +139,6 @@ local function buildDeals(p)
         for _,r in ipairs(o.rows) do if r.pick then first=r;break end end
         return {S.fill(S.set.msgOffer,{id=o.id,name=o.item.name,ask=first.price,seller=first.seller},o.amount),"Sent 2 seconds apart. "..S.cooldownNote()}
     end)
-    local hide=button(offer,14,-168,262,"Hide this item for a day",function()
-        if S.offer and not S.sending and not S.bulk then S.db.hidden[S.offer.id]=S.now();S.offer=nil;S.rerank() end
-    end,"ghost")
     bulk:SetScript("OnClick",U.guarded(amount,function() if S.bulk then S.stopBulk("Stopped.") else S.whisperChecked() end end))
     -- Checked items the search leaves out.
     local function away()
@@ -170,7 +178,8 @@ local function buildDeals(p)
 
         guide:SetShown(o==nil);chosen:SetShown(o~=nil)
         tip:SetText(S.atAH and "Or check several items and click Whisper checked items. A star adds an item to Favorites." or color("warn","Open the auction house to load sellers."))
-        local q=o and S.offerQuote(o.item,o.amount)
+        local q=o and S.askQuote(o.item,o.amount)
+        local ask=o and S.lowestAsk(o.item)
         if o then
             icon.item(o.id)
             name:SetText(S.colorName(o.id,o.item.name,o.item.quality))
@@ -178,11 +187,13 @@ local function buildDeals(p)
             about:SetText((#o.rows>0 and #o.rows..(#o.rows==1 and " seller" or " sellers")..", "..o.count.." to whisper" or o.busy and "Finding sellers..." or o.flippers>0 and "Only known flippers are selling this" or "No sellers to show")
                 ..(held>0 and color("warn","    You already have "..held.." agreed or bought") or ""))
         end
-        resells.value:SetText(q and S.money(q.resale) or "--")
+        lowest.value:SetText(S.money(ask or nil))
         gain.value:SetText(q and profit(q.profit) or "--")
         most.value:SetText(q and (q.max>0 and S.money(q.max) or color("warn","No price")) or "--")
         if not o then U.show(amount,"") else U.show(amount,o.amount and S.money(o.amount) or "") end
         amount:SetEnabled(o~=nil and not S.sending and not S.bulk);amount:SetAlpha(o and 1 or .5)
+        U.show(percent,tostring(S.percent() or ""))
+        percent:SetEnabled(ask~=nil and ask~=false and not S.sending and not S.bulk);percent:SetAlpha(ask and 1 or .5)
         sellers.update(o and o.rows or {},function(r) return r.pick end)
         local s,b=S.sending,S.bulk
         if b then bar.set(math.max(0,b.at-1)+(s and s.done/#s.queue or 0),#b.queue) else bar.set(s and s.done or 0,s and #s.queue or nil) end
@@ -199,51 +210,100 @@ local function buildDeals(p)
 end
 
 -- Sell ----------------------------------------------------------------------
+-- On the left what you can list, on the right what you have listed.
+local LEFT,RIGHT,RIGHTW=612,632,318
+-- Notes that are too long for the list. The card below it has them in full.
+local BRIEF={["Matches your own listing"]="Same as yours",["Others ask far above the usual price"]="Others ask too much",
+    ["No competition. Usual price plus 10%"]="No competition",["Market is below your cost. Consider waiting"]="Below your cost"}
+local function buildListed(p)
+    local head=text(p,RIGHT+4,-14,RIGHTW-8,"","text")
+    local list=U.list(p,RIGHT,-40,372,{
+        {"Item",110,function(l) return S.itemName(l.id,l.name):lower() end,icon=true},
+        {"Bought",61,function(l) return l.cost and l.cost/l.qty end,"What you paid for one. Copies listed first count as the ones you bought first.",right=true},
+        {"Selling",61,function(l) return l.price end,"What you ask for one.",right=true},
+        {"Profit",72,function(l) return l.profit end,"What you make when it sells: your price after the 5% auction house cut, less what you paid. For a stack, all of it.",right=true}},
+        function(l)
+            return (l.qty>1 and color("muted",l.qty.."x ") or "")..S.colorName(l.id,l.name),l.cost and S.money(l.cost/l.qty) or color("muted","--"),
+                l.sold and color("good","Sold") or l.price and S.money(l.price) or "--",l.profit and profit(l.profit,true) or color("muted","--")
+        end,
+        function() end,
+        function(l) return l.id,l.name end,nil,
+        function(l) return l.sold and 2 end) -- Sold: only "Sold" and the profit stay bright
+    local none=U.empty(list.card,14,-110,RIGHTW-28)
+    -- Two boxes below: what the listings can bring, and what already came in.
+    local half=(RIGHTW-8)/2
+    local function box(x,title,tip)
+        local card=panel(p,RIGHT+x,-420,half,98)
+        card:EnableMouse(true);hint(card,title,function() return {tip} end)
+        text(card,11,-12,half-15,title,"text","M")
+        return text(card,11,-34,half-15,"","good","XL"),para(card,11,-64,half-18,28,"","muted")
+    end
+    local sum,note=box(0,"Potential profit","What you make if everything listed sells at your price, after the 5% auction house cut and what you paid.")
+    local got,from=box(half+8,"Profit collected today","From sales whose gold you got from the mailbox today, after the 5% auction house cut and what you paid. Sold items count once you open the mailbox with their gold.")
+    return function()
+        local rows,total,unknown,n,coming=S.listed()
+        list.update(rows)
+        head:SetText(n>0 and "Listed on the auction house: "..n or "Listed on the auction house")
+        if #rows>0 then none.set()
+        elseif S.atAH then none.set("Nothing listed","Items you list appear here with their profit.")
+        else none.set("Nothing listed that I know of","Open the auction house to load your listings.") end
+        local known=n-unknown
+        sum:SetText(known>0 and profit(total,true) or color("muted","--"))
+        note:SetText(known==0 and (n>0 and "It is not known what you paid for these." or "")
+            or unknown>0 and "If "..known.." of "..n.." sell. The cost of the rest is not known."
+            or (n==1 and "If it sells" or "If all "..n.." sell")..", after the 5% cut.")
+        local earned,sold,counted=S.collected()
+        got:SetText(counted>0 and profit(earned,true) or color("muted",sold>0 and "--" or "0g"))
+        from:SetText((sold==0 and (coming and "" or "No sales yet today.") or counted==0 and "It is not known what you paid." or "From "..counted..(counted==1 and " sale." or " sales."))
+            ..(coming and (sold>0 and " " or "")..profit(coming,true).." is on its way." or ""))
+    end
+end
 local function buildSell(p)
     local picked
-    local count=text(p,14,-14,560,"","muted")
-    local all=U.check(p,W-250,-12,"Show everything I can sell, not only flips",214,function(on) S.sale.all=on;S.refresh() end)
+    local drawListed=buildListed(p)
+    local count=text(p,14,-14,350,"","muted")
+    local all=U.check(p,10+LEFT-240,-12,"Show everything I can sell, not only flips",214,function(on) S.sale.all=on;S.refresh() end)
     local rows=U.list(p,10,-40,134,{
-        {"Item",250,function(g) return S.itemName(g.id,g.name):lower() end,icon=true},
-        {"Qty",46,function(g) return g.qty end,right=true},
-        {"You paid",92,function(g) return g.cost end,"What you paid for this copy. With several copies of an item, the newest purchases are the ones in your bags. Copies you already sold do not count.",right=true},
-        {"Lowest now",94,function(g) return g.live and g.live.first end,"The cheapest listing on the auction house right now.",right=true},
-        {"List for",92,function(g) return g.price end,right=true},
-        {"Profit each",92,function(g) return g.cost and g.price and S.net(g.price)-g.cost end,"After the 5% auction house cut.",right=true},
-        {"Note",260,function(g) return g.note end,indent=16}},
+        {"Item",160,function(g) return S.itemName(g.id,g.name):lower() end,icon=true},
+        {"Qty",36,function(g) return g.qty end,right=true},
+        {"You paid",68,function(g) return g.cost end,"What you paid for this copy. With several copies of an item, the newest purchases are the ones in your bags. Copies you already sold do not count.",right=true},
+        {"Lowest now",76,function(g) return g.live and g.live.first end,"The cheapest listing on the auction house right now.",right=true},
+        {"List for",68,function(g) return g.price end,right=true},
+        {"Profit each",76,function(g) return g.cost and g.price and S.net(g.price)-g.cost end,"After the 5% auction house cut.",right=true},
+        {"Note",114,function(g) return g.note end,indent=8}},
         function(g)
             local lowest=not g.live and color("muted","checking") or g.live.failed and color("bad","failed") or g.live.first and S.money(g.live.first) or "none"
             return S.colorName(g.id,g.name),tostring(g.qty),g.cost and S.money(g.cost) or "--",lowest,color("head",S.money(g.price)),
-                g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",g.note or "")
+                g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",BRIEF[g.note] or g.note or "")
         end,
         function(g) picked=g.copy end,
         function(g) return g.id,g.name end)
-    local none=U.empty(rows.card,170,-40,600)
+    local none=U.empty(rows.card,6,-40,600)
 
     -- Everyone else's listings of that item, cheapest first
     local current
-    local market=text(p,14,-183,920,"","muted")
-    local listings=U.list(p,10,-200,180,{
-        {"Seller",330,function(r) return r.own and "" or r.seller and S.shortName(r.seller):lower() end,"WoW does not always send the name."},
-        {"Qty",60,function(r) return r.qty end,right=true},
-        {"Price each",130,function(r) return r.price end,right=true},
-        {"Note",406,function(r) return r.own and "0" or r.price end,indent=24}},
+    local market=text(p,14,-183,LEFT-8,"","muted")
+    local listings=U.list(p,10,-200,160,{
+        {"Seller",210,function(r) return r.own and "" or r.seller and S.shortName(r.seller):lower() end,"WoW does not always send the name."},
+        {"Qty",50,function(r) return r.qty end,right=true},
+        {"Price each",110,function(r) return r.price end,right=true},
+        {"Note",228,function(r) return r.own and "0" or r.price end,indent=24}},
         function(r)
             local mine=current and current.price
             return r.own and color("head","You") or r.seller and S.shortName(r.seller) or color("muted","--"),tostring(r.qty),S.money(r.price),
                 r.own and color("muted","Your listing") or mine and r.price<mine and color("warn","Cheaper than your price") or mine and r.price==mine and color("muted","Same as your price") or ""
         end,
         function() end)
-    local nobody=U.empty(listings.card,170,-60,600)
+    local nobody=U.empty(listings.card,6,-60,600)
 
     -- The item that is listed next
-    local card=panel(p,10,-388,940,130)
+    local card=panel(p,10,-368,LEFT,150)
     local icon=U.icon(card,14,-12,28)
-    local name=text(card,52,-11,370,"","text","M")
-    local about=text(card,52,-27,370,"","muted")
-    local paid=U.stat(card,440,-10,150,"You paid")
-    local gain=U.stat(card,604,-10,150,"Profit each","After the 5% auction house cut.")
-    local fee=U.stat(card,768,-10,150,"Deposit","You get it back when the item sells.")
+    local name=text(card,52,-11,272,"","text","M")
+    local about=text(card,52,-27,272,"","muted")
+    local paid=U.stat(card,332,-10,86,"You paid")
+    local gain=U.stat(card,424,-10,86,"Profit each","After the 5% auction house cut.")
+    local fee=U.stat(card,516,-10,84,"Deposit","You get it back when the item sells.")
     text(card,14,-61,60,"List for","muted")
     -- changed means that the button does not show the typed price yet.
     local changed,shown
@@ -253,12 +313,13 @@ local function buildSell(p)
         picked,changed=current.copy,true
         S.setSalePrice(current,copper)
     end)
-    text(card,274,-61,60,"Duration","muted")
-    local time_=U.segments(card,328,-54,{{AUCTION_DURATION_ONE or "Short",70},{AUCTION_DURATION_TWO or "Medium",70},{AUCTION_DURATION_THREE or "Long",70}},
+    text(card,316,-61,60,"Duration","muted")
+    local time_=U.segments(card,380,-54,{{AUCTION_DURATION_ONE or "Short",70},{AUCTION_DURATION_TWO or "Medium",70},{AUCTION_DURATION_THREE or "Long",70}},
         function(i) S.set.duration=i;S.refresh() end)
-    local go=button(card,560,-50,366,"",function() price.clearFocus();if current and not changed then S.post(current) end end,"primary",32)
-    local status=para(card,14,-96,912,26,"","muted")
+    local go=button(card,14,-88,LEFT-28,"",function() price.clearFocus();if current and not changed then S.post(current) end end,"primary",32)
+    local status=para(card,14,-126,LEFT-28,20,"","muted")
     return function()
+        drawListed()
         S.scanBags()
         S.pricePass(picked)
         local chosen
