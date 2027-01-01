@@ -659,6 +659,10 @@ namespace ThriftyJenkins
     {
         readonly string home;
         readonly Dictionary<string, long> written = new Dictionary<string, long>();
+        // Set when the PC wakes up, which ends any waiting and downloading of older history.
+        public readonly ManualResetEvent Woke = new ManualResetEvent(false);
+        // The network can take a moment after the PC starts or wakes up. Until this time it is tried again quickly.
+        DateTime connecting = DateTime.UtcNow.AddMinutes(5);
         int failures;
         DateTime backfillAfter = DateTime.MinValue;
 
@@ -677,13 +681,15 @@ namespace ThriftyJenkins
         void Backfill(Job j, int limit, bool refresh, WaitHandle stop)
         {
             int done = 0, errors = 0, from = 0;
-            bool stopped = false;
+            bool stopped = false, woke = false;
+            WaitHandle[] either = { stop, Woke };
             foreach (int id in j.Wanted.GetRange(0, refresh ? j.Wanted.Count : j.Missing))
             {
                 DateTime again;
                 if (retry.TryGetValue(j.Key + "/" + id, out again) && DateTime.UtcNow < again) { from++; continue; }
                 if (done >= limit || DateTime.UtcNow < backfillAfter) { stopped = true; break; }
-                if (stop.WaitOne(1000)) { stopped = true; break; }
+                int signal = WaitHandle.WaitAny(either, 1000);
+                if (signal != WaitHandle.WaitTimeout) { stopped = true; woke = signal == 1; break; }
                 from++;
                 try { Feed.ItemWeek(Feed.Get("/m/" + j.Key + "/item/" + id), j.Key, id, j.Hours, j.Books); done++; errors = 0; }
                 catch (Exception e)
@@ -702,6 +708,8 @@ namespace ThriftyJenkins
             {
                 j.Hours.Save();
                 j.Books.Save();
+                // These prices are from before the PC slept. The next pass starts at once and uses what was saved here.
+                if (woke) return;
                 int count;
                 string text = Feed.Convert_(j.Data, j.Key, j.History, j.Hours, j.Books, true, j.Wanted, out j.Missing, out count);
                 j.History.Save();
@@ -747,10 +755,20 @@ namespace ThriftyJenkins
         // Returns the number of seconds to wait before the next pass.
         public int Pass(WaitHandle stop)
         {
+            Healthy = false;
+            if (Woke.WaitOne(0))
+            {
+                Woke.Reset();
+                Log("The PC woke up, checking for new prices");
+                connecting = DateTime.UtcNow.AddMinutes(5);
+                // Load everything again. Prices from before may be too old to go on with.
+                unfinished.Clear();
+                written.Clear();
+            }
             Config c;
             try { c = Config.Load(Path.Combine(home, "config.ini")); }
             catch (Exception e) { failures++; Log("Configuration: " + e.Message); return 300; }
-            bool failed = false;
+            bool failed = false, offline = false;
             try
             {
                 Dictionary<string, long> latest = Feed.Snapshots(Feed.Get("/markets"));
@@ -810,11 +828,20 @@ namespace ThriftyJenkins
                 // Current prices for every market come first. Older history can wait.
                 foreach (Job j in jobs)
                 {
+                    if (Woke.WaitOne(0)) break;
                     try { Backfill(j, c.Backfill == 0 ? 0 : Math.Max(1, c.Backfill / jobs.Count), fresh.Contains(j.Key), stop); }
                     catch (Exception e) { unfinished.Remove(j.Key); Log(j.Key + ": history not saved. " + e.Message); }
                 }
             }
-            catch (Exception e) { failed = true; Log("Feed unavailable: " + e.Message); }
+            catch (Exception e)
+            {
+                failed = true;
+                WebException w = e as WebException;
+                offline = w != null && w.Response == null;
+                Log("Feed unavailable: " + e.Message);
+            }
+            Healthy = !failed;
+            if (offline && DateTime.UtcNow < connecting) return 15;
             failures = failed ? failures + 1 : 0;
             // Back off up to an hour while the feed is failing or refusing requests.
             // While catching up, only look for new prices in between.
@@ -822,16 +849,24 @@ namespace ThriftyJenkins
             return failed ? Math.Min(3600, c.PollSeconds * (1 << Math.Min(failures, 4))) : c.PollSeconds;
         }
 
-        public bool Healthy { get { return failures == 0; } }
+        public bool Healthy { get; private set; }
     }
 
     public sealed class MarketService : ServiceBase
     {
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly string home;
+        readonly Worker worker;
         Thread thread, watcher;
 
-        public MarketService(string homeDir) { home = homeDir; ServiceName = "ThriftyJenkins"; CanShutdown = true; }
+        public MarketService(string homeDir) { home = homeDir; worker = new Worker(home); ServiceName = "ThriftyJenkins"; CanShutdown = true; CanHandlePowerEvent = true; }
+
+        protected override bool OnPowerEvent(PowerBroadcastStatus status)
+        {
+            // Windows sends this one every time the PC wakes up, also when nobody is there.
+            if (status == PowerBroadcastStatus.ResumeAutomatic) worker.Woke.Set();
+            return true;
+        }
 
         protected override void OnStart(string[] args)
         {
@@ -869,20 +904,23 @@ namespace ThriftyJenkins
 
         void Run()
         {
-            Worker w = new Worker(home);
+            Worker w = worker;
             Updater u = new Updater(w.Log);
+            WaitHandle[] either = { stop, w.Woke };
             w.Log("Service " + Updater.Current + " started");
             while (true)
             {
-                Update(w, u);
                 int wait = 300;
                 try { wait = w.Pass(stop); }
                 catch (Exception e) { w.Log("Unexpected: " + e.Message); }
                 DateTime until = DateTime.UtcNow.AddSeconds(wait);
-                bool stopped;
+                // New prices come first, because an update restarts the service.
+                if (!stop.WaitOne(0) && !w.Woke.WaitOne(0)) Update(w, u);
+                int signal;
                 // A downloaded update goes in soon after WoW closes, not at the next pass.
-                while (!(stopped = stop.WaitOne(TimeSpan.FromSeconds(u.Waiting ? Math.Min(15, wait) : wait))) && u.Waiting && DateTime.UtcNow < until) Update(w, u);
-                if (stopped) break;
+                while ((signal = WaitHandle.WaitAny(either, TimeSpan.FromSeconds(u.Waiting ? Math.Min(15, wait) : wait))) == WaitHandle.WaitTimeout
+                    && u.Waiting && DateTime.UtcNow < until) Update(w, u);
+                if (signal == 0) break;
             }
             w.Log("Service stopped");
         }

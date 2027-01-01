@@ -116,7 +116,8 @@ try {
     [void](New-Service -Name $service -BinaryPathName ('"'+$exe+'"') -DisplayName 'Thrifty Jenkins market data' -Description 'Keeps auction prices and the Thrifty Jenkins addon current.' -StartupType Automatic)
     & sc.exe config $service start= delayed-auto obj= 'NT AUTHORITY\LocalService' | Out-Null
     if ($LASTEXITCODE -ne 0) {Remove-Existing;throw 'Windows could not set up the service account.'}
-    & sc.exe failure $service reset= 86400 actions= restart/60000/restart/300000/restart/900000 | Out-Null
+    # Every update ends the service and counts as a failure, so later ones must not wait longer.
+    & sc.exe failure $service reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
     Start-Service -Name $service
 
     # 5. Wait for the first prices.

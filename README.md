@@ -146,6 +146,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 
 Settings are in `%ProgramData%\ThriftyJenkins\config.ini`, and the log is `service.log` beside it.
 It checks for new snapshots every 10 minutes (`poll=` in seconds); the source publishes about once an hour.
+When the PC wakes up it checks right away, and while there is no network yet it tries again every 15 seconds for up to 5 minutes.
 Every check is logged, including those that find no new prices.
 After a new snapshot it also fetches the past week of prices, sales and listed counts for every item with missing hours, about one item
 per second, likely deals first. That covers the first install and any time the PC was off or asleep, even for an hour. It keeps going until
@@ -158,8 +159,10 @@ It runs as LocalService and can write only to its own folders and the addon's fo
 ### Updates
 
 Every 10 minutes the service looks for a new [release](https://github.com/raghavshxrma/Thrifty-Jenkins/releases), checks the download
-against its SHA-256 and installs it: first the addon, then the service, which starts again within a minute or so. While WoW is open it
-waits, and installs the update soon after you close it, usually within 15 seconds. Prices and settings are kept.
+against its SHA-256 and installs it: first the addon, then the service, which starts again within a minute or so. New prices are always
+fetched first. While WoW is open it waits, and installs the update soon after you close it, usually within 15 seconds. Prices and settings are kept.
+If you installed before January 2, 2027, run the new `Install.cmd` once: until then Windows can take up to 15 minutes to start the service again
+after several updates in a short time.
 
 To stay on the version you have, uncheck **Enable Auto-Update** in Settings, General. It is on by default. The service sees a change once WoW
 saves it, when you log out or reload. If you play on several game accounts, unchecking it on one is enough, and it has to be checked on all of

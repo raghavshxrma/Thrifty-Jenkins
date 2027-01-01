@@ -60,6 +60,8 @@ jobs:
         run: .\tests\update.ps1 -Package dist
       - name: Test phone alerts
         run: python tests/alerts.py "$env:RUNNER_TEMP\package\service\ThriftyJenkinsService.exe"
+      - name: Test waking up
+        run: python tests/wake.py "$env:RUNNER_TEMP\package\service\ThriftyJenkinsService.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: release
