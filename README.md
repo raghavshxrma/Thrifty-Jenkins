@@ -21,7 +21,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
 | Sell | Bought items are priced 1 silver below the lowest live listing of others, but not below what you paid plus the cut. The live listings are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
-| Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. The bar at the left is red while you are undercut, orange when someone has your price, and green when you are the cheapest. |
+| Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. The bar at the left is red while you are undercut, orange when someone has your price, and green when you are the cheapest. **Cancel** takes one of yours down. |
 | History | Profit today, this week and in total, return and win rate, over a graph of your profit per day for 7, 14 or 30 days. Below it are your best flip and item, the items that earn you the most, and your last sales. Click a day in the graph to list what you sold that day, with what you paid, the profit, and whether it sold on the auction house or to a buyer in a trade. Click the tab again to pick the **Ledger**: every purchase, listing and sale line by line. **Sold** has only the sales, with the deposits you lost on each item before it sold. **Sales** adds them up for each item: copies sold, average profit on each, lost deposits and total profit. **All my characters** counts for both. |
 | Settings | The cogwheel at the top right. Six sections: Deal limits, Offers, Messages, Appearance, General and Beta, which has [phone alerts](#phone-alerts-beta). The version and its release date are at the bottom left. |
 
@@ -109,6 +109,9 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   much less that is, and then those who ask exactly the same as you. The number on the tab is how many are undercut. The same price does not count as that. At the auction house it is checked again every minute while the window is open, on any
   tab, and right away with **Scan now**. Untick **Scan every minute** to only scan by hand. Items are looked up one at a time, so many listings take a
   moment, and whatever you click goes first. Listings of your other characters do not count as undercuts.
+- **Cancel** in a row of Undercuts takes that auction down, without the game's own auction window. The button first asks **Sure?**, and a second click within
+  6 seconds cancels it. The item comes back in your mailbox, and the deposit is lost. With several at the same price, each time cancels one of them.
+  WoW needs a click for every auction, so they cannot all be cancelled at once.
 - Whispers go out 2 seconds apart, once per seller every 6 hours. Change the 6 hours with **Whisper cooldown** in Settings, for
   example `30m`, `12h` or `0` for no wait. Offline sellers can be retried.
 - When a seller says no or asks for more, the reply notification has a button for each message: Offer again, Accept, Counter and No thanks.

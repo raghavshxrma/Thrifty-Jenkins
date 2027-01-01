@@ -403,7 +403,8 @@ end
 -- A second click reverses, a third goes back to the usual order.
 -- item(entry) returns the id and name for the hover graph and the icon, for lists that show items. The icon goes before
 -- the column with icon=true. Columns with right=true line up their numbers, and indent keeps text away from them.
--- A column with a fifth value {label,fn} holds a button in each row, and must come last.
+-- A column with a fifth value {label,fn,look} holds a button in each row, and must come last. look(entry) can return the label, style and
+-- whether it can be clicked, or nil for a row without a button.
 -- A column with star={on(entry),toggle(entry)} holds a star in each row.
 -- A column with fold holds the arrow of a drop-down: fold(entry) is true while it is open, false while closed, nil without one.
 -- A column with tick shows a green check mark in the rows where tick(entry) is true.
@@ -518,6 +519,9 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
         r.bg:SetColorTexture(c[1],c[2],c[3],sub and .7 or 1)
         c=S.theme[cards.mark(e)]
         r.mark:ClearAllPoints();r.mark:SetPoint("TOPLEFT",0,-gap);r.mark:SetSize(4,tall-gap);r.mark:SetColorTexture(c[1],c[2],c[3],1);r.mark:Show()
+        if r.action then
+            r.action:ClearAllPoints();r.action:SetPoint("TOPLEFT",width-columns[#columns][2],-gap-3);r.action:SetHeight(tall-gap-6)
+        end
         -- From the middle of the icon above to the name.
         local under,mid=4+columns[1][2]+8,math.floor(tall/2)
         r.stem:SetShown(sub);r.branch:SetShown(sub)
@@ -602,6 +606,12 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
                     r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
                 end
                 if r.star then r.star.set(r.starred.on(e)) end
+                local look=columns[#columns][5] and columns[#columns][5][3]
+                if look then
+                    local label,style,on_=look(e)
+                    r.action:SetShown(label~=nil)
+                    if label then r.action:SetText(label);r.action.style(style);r.action:SetEnabled(on_) end
+                end
                 if r.tick then r.tick:SetShown(r.ticked(e) and true or false) end
                 if r.fold then
                     local open=r.folded(e)

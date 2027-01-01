@@ -1439,6 +1439,42 @@ do
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end;GameTooltip:Hide()
     row("Bob").script.OnClick(row("Bob"));row(names[102]).script.OnClick(row(names[102]));step(.2);check("other rows do nothing",row("Rich")==nil and row("Slow")==nil and row("Bob")~=nil)
     row(names[100]).script.OnClick(row(names[100]));step(.2);check("a second click closes it",row("Bob")==nil and row("2 sellers")~=nil)
+    do -- Cancelling, with one click to ask and one to do it.
+        local A,asked,bid,can=C_AuctionHouse,{},0,true
+        A.CanCancelAuction=function(id) assert(type(id)=="number");return can end
+        A.GetCancelCost=function() return bid end
+        A.CancelAuction=function(id) asked[#asked+1]=id end
+        local function b(what) return row(what).action end
+        local function press(what) assert(b(what):IsEnabled(),"button is off");b(what).script.OnClick(b(what));step(.2) end
+        local all,was=browse.owned,S.db.mine[S.me]
+        row(names[100]).script.OnClick(row(names[100]));step(.2)
+        check("each item has a button, its sellers do not",b(names[102]):IsShown() and b(names[102]).text=="Cancel" and b(names[100]).text=="Cancel one" and not b("Bob"):IsShown())
+        press(names[102]);check("the first click asks",#asked==0 and b(names[102]).text=="Sure?" and visible("Cancel "..names[102].." (500g)? You lose the deposit.")~=nil)
+        if SHOT then drawPage(SHOT("undercuts-cancel")) end
+        press(names[102]);check("a double-click does not cancel",#asked==0 and S.pull~=nil)
+        step(7);check("the question goes away",S.pull==nil and b(names[102]).text=="Cancel" and visible("You lose the deposit")==nil)
+        press(names[102]);press(names[100]);step(.5);check("another row asks again",#asked==0 and b(names[102]).text=="Cancel" and b(names[100]).text=="Sure?" and visible("Cancel 1 of 2 ")~=nil)
+        press(names[100]);check("the second click cancels one",#asked==1 and asked[1]==1 and b(names[100]).text=="Cancelling" and not b(names[100]):IsEnabled() and not b(names[102]):IsEnabled())
+        S.cancelListing(S.undercuts()[1]);check("one at a time",#asked==1)
+        fire("AUCTION_CANCELED",1);step(.2);check("it leaves, the other copy stays",S.pull==nil and cell(names[100],3)=="1" and b(names[100]).text=="Cancel" and visible("You find it in your mailbox.")~=nil)
+        run();check("an old list does not bring it back",#browse.owned==5 and cell(names[100],3)=="1",cell(names[100],3))
+        step(11);check("the note goes away",visible("You find it in your mailbox.")==nil)
+        bid=50000;press(names[102]);check("a bid costs",visible("You lose the deposit and pay 5g for the bid.")~=nil);step(.5);press(names[102])
+        fire("AUCTION_HOUSE_SHOW_ERROR",1);step(.2);check("an error keeps it",S.pull==nil and row(names[102])~=nil and visible("WoW did not cancel the auction.")~=nil)
+        bid=0;press(names[102]);step(.5);press(names[102]);step(11);check("no answer",S.pull==nil and b(names[102]):IsEnabled() and visible("No answer from the auction house.")~=nil)
+        fire("AUCTION_CANCELED",0);step(.2);check("without a number nothing is guessed",row(names[102])~=nil)
+        press(names[102]);step(.5);press(names[102]);fire("AUCTION_CANCELED",0);step(.2);check("unless one is on its way",row(names[102])==nil)
+        can=false;press(names[100]);check("not loaded or sold",S.pull==nil and visible("still loading this auction, or it just sold")~=nil);can=true
+        A.CancelAuction=function() error("no") end;press(names[100]);step(.5);press(names[100]);check("refused",S.pull==nil and visible("WoW refused to cancel")~=nil)
+        press(names[100]);local due=#sent;S.scanUndercuts();step(2);check("a scan waits for the answer",#sent==due)
+        step(6);run();check("and goes on",#sent>due and S.under.started==nil)
+        press(names[100]);fire("AUCTION_HOUSE_CLOSED");step(.2);check("only at the auction house",S.pull==nil and b(names[100]).text=="Cancel" and not b(names[100]):IsEnabled());S.atAH=true
+        row(names[100]).script.OnClick(row(names[100]));A.CanCancelAuction,A.GetCancelCost,A.CancelAuction=nil,nil,nil
+        -- The same auctions again, under numbers that were not cancelled.
+        for _,a in ipairs(all) do if a.auctionID<3 then a.auctionID=a.auctionID+50 end end
+        browse.owned,S.db.mine[S.me]=all,was;fire("OWNED_AUCTIONS_UPDATED");run()
+        for i=#sent,6,-1 do sent[i]=nil end;step(.2)
+    end
     -- By itself, every minute.
     S.set.underScan=true;click("History");while #sent==5 and clock<S.under.due+5 do pass(1) end;pass(20);check("turned on, it starts",#sent==10,#sent);sent={}
     pass(20);check("not before the minute is over",#sent==0,#sent)

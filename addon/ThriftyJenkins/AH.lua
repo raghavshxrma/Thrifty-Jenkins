@@ -259,6 +259,7 @@ end)
 local function changed() wantOwned=true end
 S.on("AUCTION_HOUSE_AUCTION_CREATED",changed)
 S.on("AUCTION_CANCELED",changed)
+local pulled={} -- the numbers of auctions you cancelled, because WoW can repeat an old list that still has them
 local function copyKey(k) return {itemID=S.plain(k.itemID),itemLevel=S.plain(k.itemLevel) or 0,itemSuffix=S.plain(k.itemSuffix) or 0,battlePetSpeciesID=S.plain(k.battlePetSpeciesID) or 0} end
 -- Auctions that sold and whose gold was not seen in the mailbox yet, oldest first: like a listing, with at, when it sold,
 -- sure if WoW named the auction and not only the item, and till, when its gold arrives.
@@ -366,7 +367,7 @@ S.on("OWNED_AUCTIONS_UPDATED",function()
     for _,a in ipairs(A.GetOwnedAuctions() or {}) do
         local id=a.itemKey and S.plain(a.itemKey.itemID)
         local link,qty=S.plain(a.itemLink),S.plain(a.quantity) or 1
-        if id then
+        if id and not pulled[S.plain(a.auctionID) or 0] then
             local price=S.plain(a.buyoutAmount) or S.plain(a.bidAmount)
             local to=S.plain(a.status)==sold and gone or list
             local name,left=link and link:match("|h%[(.-)%]|h"),S.plain(a.timeLeftSeconds)
@@ -407,16 +408,17 @@ function S.scanUndercuts()
 end
 -- One entry for each item and price of yours, the undercut ones first: id, name, price, qty, seen (the last look at it), lowest
 -- (what others ask), ties (listings at your price), rivals ({seller,sellers,price,qty,same} below your price, cheapest first,
--- then those at your price, which have same) and sellers, how many different ones are below it. Also returns how many are undercut.
+-- then those at your price, which have same), sellers, how many different ones are below it, and auctions, the numbers of yours, the one
+-- that ends first at the front. Also returns how many are undercut.
 function S.undercuts()
     local cut,rest,by={},{},{}
     for _,l in ipairs(S.listings()) do
         local text=l.price and (key(l.key) or tostring(l.id))
         local name=text and text.."@"..l.price
         local g=by[name]
-        if g then g.qty=g.qty+l.qty
+        if g then g.qty,g.copies=g.qty+l.qty,g.copies+1
         elseif text then
-            g={key=name,id=l.id,name=l.name,price=l.price,qty=l.qty,seen=found[text],ties=0,rivals={},sellers=0}
+            g={key=name,id=l.id,name=l.name,price=l.price,qty=l.qty,seen=found[text],ties=0,rivals={},sellers=0,copies=1,auctions={}}
             by[name]=g
             local lines,known={},{}
             for _,r in ipairs(g.seen and g.seen.rows or {}) do
@@ -441,6 +443,11 @@ function S.undercuts()
             local to=g.sellers>0 and cut or rest
             to[#to+1]=g
         end
+        if text and l.auction then
+            local list,at=by[name].auctions,1
+            while list[at] and list[at].till<=l.till do at=at+1 end
+            table.insert(list,at,{id=l.auction,till=l.till})
+        end
     end
     local n=#cut
     for _,g in ipairs(rest) do cut[#cut+1]=g end
@@ -454,7 +461,7 @@ S.onTick(function(now)
         return
     end
     -- What you clicked goes first.
-    if S.scan or S.bulk or S.sending or S.sale.posting or S.searching() then return end
+    if S.scan or S.bulk or S.sending or S.sale.posting or S.pull or S.searching() then return end
     local l,info
     for _,x in ipairs(S.listings()) do
         local text=x.price and key(x.key)
@@ -481,6 +488,58 @@ S.onTick(function(now)
         for _,x in ipairs(r.rows) do if x.own then return end end
         wantOwned=true
     end,true,S.plain(info.isCommodity) and true or nil)
+end)
+
+-- Cancelling one of your auctions. WoW needs a click for each one, and the first click only asks.
+-- S.pull is the one asked about or being cancelled: key of its entry, name, price, copies, auction, cost (what WoW takes when someone
+-- has bid), asked, and sent once it is on its way. S.pullNote is how the last one went: text, good and at.
+local ASK,DOUBLE,ANSWER,NOTE=6,.4,10,10 -- seconds to confirm, in which a click is still a double-click, to wait for WoW, to show how it went
+local function tell(str,good) S.pull,S.pullNote=nil,{text=str,good=good,at=GetTime()};S.refresh() end
+-- Must run from a click. g is an entry of S.undercuts().
+function S.cancelListing(g)
+    local p,now=S.pull,GetTime()
+    if not S.atAH or p and p.sent then return end
+    local same=p and p.key==g.key
+    if same and now-p.asked<DOUBLE then return end
+    -- The auction you were asked about, even if the list changed since.
+    local id=same and p.auction or g.auctions[1] and g.auctions[1].id
+    local ok,can=pcall(A.CanCancelAuction,id or 0)
+    if not id or not ok or not can then
+        wantOwned=true
+        return tell("WoW is still loading this auction, or it just sold. Try again in a moment.")
+    end
+    if not same then
+        local read,cost=pcall(A.GetCancelCost,id)
+        cost=read and S.plain(cost)
+        S.pull={key=g.key,name=g.name,price=g.price,copies=g.copies,auction=id,asked=now,cost=type(cost)=="number" and cost>0 and cost or nil}
+        S.pullNote=nil
+        return S.refresh()
+    end
+    p.sent=now
+    if not pcall(A.CancelAuction,id) then return tell("WoW refused to cancel this auction.") end
+    S.refresh()
+end
+S.on("AUCTION_CANCELED",function(auction)
+    local p=S.pull
+    auction=S.plain(auction)
+    -- WoW does not always name the auction.
+    if auction==0 then auction=nil end
+    if not auction and p and p.sent then auction=p.auction end
+    if not auction then return end
+    pulled[auction]=true
+    local list=S.listings()
+    for i=#list,1,-1 do if list[i].auction==auction then table.remove(list,i) end end
+    S.db.mine[S.me]=list
+    if p and p.auction==auction then return tell("Cancelled "..p.name..". You find it in your mailbox.",true) end
+    S.refresh()
+end)
+S.on("AUCTION_HOUSE_SHOW_ERROR",function() if S.pull and S.pull.sent then wantOwned=true;tell("WoW did not cancel the auction. Check the error message and try again.") end end)
+S.on("AUCTION_HOUSE_CLOSED",function() S.pull,S.pullNote=nil,nil end)
+S.onTick(function(now)
+    local p,n=S.pull,S.pullNote
+    if p and p.sent and now-p.sent>ANSWER then wantOwned=true;tell("No answer from the auction house. Check your auctions before you try again.")
+    elseif p and not p.sent and now-p.asked>ASK then S.pull=nil;S.refresh()
+    elseif n and now-n.at>NOTE then S.pullNote=nil;S.refresh() end
 end)
 
 -- The game and bag addons open the bags together with the auction house, some of them a frame later. So for a moment

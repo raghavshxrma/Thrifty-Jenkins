@@ -396,12 +396,21 @@ local function buildUndercuts(p)
     end
     local list=U.list(p,10,-40,U.PAGE-50,{
         {"",22,fold=function(e) if e.group or not e.rivals[1] then return nil end return open[e.key] or false end},
-        {"Item",280,icon=true},
-        {"Qty",50,right=true},
-        {"Your price",104,right=true},
-        {"Their price",104,right=true},
-        {"Cheaper by",104,right=true},
-        {"Status",262,indent=20}},
+        {"Item",244,icon=true},
+        {"Qty",44,right=true},
+        {"Your price",92,right=true},
+        {"Their price",92,right=true},
+        {"Cheaper by",92,right=true},
+        {"Status",256,indent=20},
+        {"",84,nil,nil,{"Cancel",S.cancelListing,function(e)
+            if e.group then return nil end
+            local c=S.pull
+            if c and c.key==e.key then
+                if c.sent then return "Cancelling","normal",false end
+                return "Sure?","danger",S.atAH
+            end
+            return e.copies>1 and "Cancel one" or "Cancel","normal",S.atAH and not (c and c.sent) and true or false
+        end}}},
         function(e)
             if e.group then
                 local name=e.seller and S.shortName(e.seller) or color("muted",e.sellers and count(e.sellers,"seller") or "WoW does not show this seller")
@@ -431,7 +440,11 @@ local function buildUndercuts(p)
         local u=S.under
         local done,total=S.underProgress()
         local ago=u.last and S.now()-u.last
-        about:SetText(#groups==0 and "" or color(cut>0 and "bad" or "text",cut.." of "..#groups.." undercut")
+        local c,note=S.pull,S.pullNote
+        about:SetText(c and not c.sent and color("warn","Cancel "..(c.copies>1 and "1 of "..c.copies.." " or "")..c.name.." ("..S.money(c.price)..")? "
+                ..(c.cost and "You lose the deposit and pay "..S.money(c.cost).." for the bid." or "You lose the deposit."))
+            or note and color(note.good and "good" or "warn",note.text)
+            or #groups==0 and "" or color(cut>0 and "bad" or "text",cut.." of "..#groups.." undercut")
             ..color("muted",".  "..(u.started and "Scanning..." or ago and "Checked "..(ago<60 and ago.."s" or S.waitText(ago)).." ago." or "Not checked yet.")
             ..(not S.atAH and "  Open the auction house to check again." or "")))
         scan:SetText(u.started and "Scanning "..math.min(done+1,total).."/"..total or "Scan now")
