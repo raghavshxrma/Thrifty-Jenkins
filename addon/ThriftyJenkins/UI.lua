@@ -213,7 +213,7 @@ end
 -- On the left what you can list, on the right what you have listed.
 local LEFT,RIGHT,RIGHTW=612,632,318
 -- Notes that are too long for the list. The card below it has them in full.
-local BRIEF={["Matches your own listing"]="Same as yours",["Others ask far above the usual price"]="Others ask too much",
+local BRIEF={["Matches your own listing"]="Same as yours",["Looking up the lowest price"]="Checking",["The lowest price could not be loaded"]="Not loaded",
     ["No competition. Usual price plus 10%"]="No competition",["Market is below your cost. Consider waiting"]="Below your cost"}
 local function buildListed(p)
     local collected,scrolled=false,nil
@@ -284,8 +284,9 @@ local function buildSell(p)
         {"Note",114,function(g) return g.note end,indent=8}},
         function(g)
             local lowest=not g.live and color("muted","checking") or g.live.failed and color("bad","failed") or g.live.first and S.money(g.live.first) or "none"
+            local brief=(g.note or ""):match("^[^,]*")
             return S.colorName(g.id,g.name),tostring(g.qty),g.cost and S.money(g.cost) or "--",lowest,color("head",S.money(g.price)),
-                g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",BRIEF[g.note] or g.note or "")
+                g.cost and g.price and profit(S.net(g.price)-g.cost) or "--",color(g.below and "warn" or "muted",BRIEF[brief] or brief)
         end,
         function(g) picked=g.copy end,
         function(g) return g.id,g.name end)
@@ -465,11 +466,13 @@ end
 function S.resize(n,x,y) S.set.scale=limitScale(n);applyScale(x,y);S.refresh() end
 
 -- Window --------------------------------------------------------------------
+-- All tabs are as wide as the longest name needs, with its arrow and number.
+local TAB,BETWEEN=148,4
 local TABS={
     {"Deals","Find items to flip and whisper their sellers."},
     {"Chats","Read the replies and agree on a price."},
     {"Sell","List what you bought."},
-    {"Undercuts","See who asks less than you for the items you have listed.",122},
+    {"Undercuts","See who asks less than you for the items you have listed."},
     {"History","See what you earned, and every purchase and sale."},
 }
 local SETTINGS="Limits, offers, messages and the look of this window."
@@ -479,21 +482,30 @@ local function badge(parent,x,y)
     function b.set(n) b:SetShown(n>0);b.n:SetText(n>99 and "99" or tostring(n)) end
     return b
 end
-local function tabButton(x,label,about,w)
-    w=w or 98
+local function tabButton(x,label,about)
     local b=CreateFrame("Button",nil,win)
     b.flat=true
-    b:SetPoint("TOPLEFT",x,-41);b:SetSize(w,32)
-    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
-    b.line=U.rect(b,0,-30,w,2,"accent")
-    b.badge=badge(b,w-24,-8);b.badge:Hide()
+    b:SetPoint("TOPLEFT",x,33-TOP);b:SetSize(TAB,32)
+    -- The open tab is taller, has the color of the page and no line below it, so the two are one piece. The others lie behind it.
+    local function shape(top,fill,see,edge)
+        local tall=32-top
+        return {U.rect(b,0,-top,TAB,tall,fill,"BACKGROUND",see),U.rect(b,0,-top,1,tall,"line","BORDER",edge),
+            U.rect(b,TAB-1,-top,1,tall,"line","BORDER",edge),U.rect(b,0,-top,TAB,1,"line","BORDER",edge)}
+    end
+    local open,behind=shape(0,"bg",nil,1),shape(4,"raised",.45,.7)
+    open[#open+1]=U.rect(b,0,0,TAB,2,"accent")
+    local hi=b:CreateTexture(nil,"HIGHLIGHT");hi:SetPoint("TOPLEFT",0,-4);hi:SetSize(TAB,28);S.skin(hi,"text",.07)
+    b.badge=badge(b,TAB-24,-8);b.badge:Hide()
     function b.pick(on)
-        b.line:SetShown(on)
+        for _,t in ipairs(open) do t:SetShown(on) end
+        for _,t in ipairs(behind) do t:SetShown(not on) end
+        -- The line below the header stops at the open tab.
+        if on then win.under(x) end
         b:SetNormalFontObject((select(2,S.font(on and "head" or "muted","M"))))
     end
     -- A button needs its font before its text.
     b.pick(false);b:SetText(label)
-    b:SetScript("OnClick",function() S.show(label);if label=="Chats" then S.locateShown() end end)
+    b:SetScript("OnClick",function() S.show(label) end)
     hint(b,label,function() return {about} end)
     return b
 end
@@ -528,6 +540,8 @@ local function dropdown(x,y,w,arrow,entries)
         cover:Show()
     end
 end
+-- Looks up where the sellers on screen are. Call only from a click.
+local function locateChats() if tab=="Chats" and S.chatsView=="Chats" then S.locateShown() end end
 -- Makes a tab a menu: a click opens the page, and one while it is open shows the menu. x is where the tab starts, about says
 -- what the page is for and choice what the menu picks.
 local function buildTabMenu(b,x,name,about,choice,entries)
@@ -535,9 +549,13 @@ local function buildTabMenu(b,x,name,about,choice,entries)
     label:ClearAllPoints();label:SetPoint("CENTER",-8,0)
     arrow:SetPoint("LEFT",label,"RIGHT",6,-1)
     b.menu=true
-    local open=dropdown(x,-73,150,arrow,entries)
+    local open=dropdown(x,1-TOP,TAB,arrow,entries)
     hint(b,name,function() return {tab==name and "Click to pick "..choice.."." or about.." Click again to pick "..choice.."."} end)
-    b:SetScript("OnClick",function() if tab==name then open() else S.show(name) end end)
+    b:SetScript("OnClick",function()
+        if tab==name then return open() end
+        S.show(name)
+        if name=="Chats" then locateChats() end
+    end)
 end
 local function build()
     win=CreateFrame("Frame","ThriftyJenkinsWindow",UIParent,"BackdropTemplate")
@@ -546,12 +564,19 @@ local function build()
     U.backdrop(win,"bg","line")
     win:EnableMouse(true);win:SetMovable(true);win:SetClampedToScreen(true);win:RegisterForDrag("LeftButton")
     win:SetScript("OnDragStart",win.StartMoving);win:SetScript("OnDragStop",win.StopMovingOrSizing)
-    win:SetScript("OnMouseDown",function() if tab=="Chats" then S.locateShown() end end)
+    win:SetScript("OnMouseDown",locateChats)
     win:SetScript("OnShow",S.refresh);win:SetScript("OnHide",function() closeMenu();S.refresh() end)
     win:Hide()
     table.insert(UISpecialFrames,"ThriftyJenkinsWindow")
     U.rect(win,1,-1,W-2,TOP-2,"side","BORDER")
-    U.rect(win,1,-TOP+1,W-2,1,"line")
+    local before,after=U.rect(win,1,-TOP+1,1,1,"line"),U.rect(win,1,-TOP+1,W-2,1,"line")
+    -- x is where the open tab starts, nil when none is open.
+    function win.under(x)
+        before:SetShown(x~=nil)
+        if x then before:SetWidth(x-1) end
+        local from=x and x+TAB or 1
+        after:ClearAllPoints();after:SetPoint("TOPLEFT",from,-TOP+1);after:SetWidth(W-1-from)
+    end
     U.icon(win,12,-9,22):SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
     text(win,42,-14,124,"Thrifty Jenkins","head","M")
     -- In the middle: the auction house and the age of its prices, over a menu of all the houses the service downloads.
@@ -579,11 +604,16 @@ local function build()
     -- Tabs first, so they stay above the pages.
     local at=10
     for i,t in ipairs(TABS) do
-        pages[i]={title=t[1],button=tabButton(at,t[1],t[2],t[3])}
+        pages[i]={title=t[1],button=tabButton(at,t[1],t[2])}
         if t[1]=="Deals" then
             buildTabMenu(pages[i].button,at,t[1],t[2],"all deals or your favorites",function()
                 local function entry(label,view) return {label,S.dealsView==view,function() S.show("Deals",view) end} end
                 return {entry("All deals","Deals"),entry("Favorites ("..#S.favoriteItems()..")","Favorites")}
+            end)
+        elseif t[1]=="Chats" then
+            buildTabMenu(pages[i].button,at,t[1],t[2],"your chats or to find a portal",function()
+                local function entry(view) return {view,S.chatsView==view,function() S.show("Chats",view) end} end
+                return {entry("Chats"),entry("Find Portal")}
             end)
         elseif t[1]=="History" then
             buildTabMenu(pages[i].button,at,t[1],t[2],"your history or the ledger",function()
@@ -591,28 +621,28 @@ local function build()
                 return {entry("History"),entry("Ledger")}
             end)
         end
-        at=at+(t[3] or 98)+2
+        at=at+TAB+BETWEEN
     end
     pages[#pages+1]={title="Settings",button=gear}
-    for i,make in ipairs({buildDeals,S.buildMessenger,buildSell,buildUndercuts,S.buildHistory,S.buildSettings}) do
+    for i,make in ipairs({buildDeals,S.buildChats,buildSell,buildUndercuts,S.buildHistory,S.buildSettings}) do
         local page=CreateFrame("Frame",nil,win)
         page:SetPoint("TOPLEFT",0,-TOP);page:SetSize(W,U.PAGE);page:Hide()
         pages[i].frame,pages[i].draw=page,make(page)
     end
     tab="Deals"
 end
--- section is a part of Settings, or what Deals or History shows.
+-- section is a part of Settings, or what Deals, Chats or History shows.
 function S.show(name,section)
     tab=name
     closeMenu()
     if name=="Sell" then S.sale.status=nil end
-    if section and name=="Deals" then S.setDealsView(section) elseif section and name=="History" then S.historyView=section elseif section then S.settingsSection=section end
+    if section and name=="Deals" then S.setDealsView(section) elseif section and name=="Chats" then S.chatsView=section elseif section and name=="History" then S.historyView=section elseif section then S.settingsSection=section end
     S.refresh()
 end
 function S.open()
     if not win then build() end
     win:Show()
-    if S.unread()>0 then S.show("Chats") end
+    if S.unread()>0 then S.show("Chats","Chats") end
 end
 function S.toggle()
     if win and win:IsShown() then win:Hide() else S.open() end
@@ -620,6 +650,7 @@ end
 local launcher
 function S.draw()
     S.drawTradeChat()
+    S.drawPortalQuestion()
     if win and win:IsShown() then
         applyScale()
         for _,page in ipairs(pages) do
@@ -627,11 +658,12 @@ function S.draw()
             page.frame:SetShown(on)
             if on then page.draw() end
         end
+        win.under()
         for _,page in ipairs(pages) do
             page.button.pick(page.title==tab)
             if page.title=="Deals" then page.button:SetText(S.dealsView) end
             if page.title=="History" then page.button:SetText(S.historyView) end
-            if page.title=="Chats" then page.button.badge.set(S.unread()) end
+            if page.title=="Chats" then page.button:SetText(S.chatsView);page.button.badge.set(S.unread()) end
             if page.title=="Undercuts" then page.button.badge.set((select(2,S.undercuts()))) end
         end
         local age=S.snapshotAge()
@@ -641,29 +673,51 @@ function S.draw()
             or age and color(role=="warn" and "warn" or "muted","Prices from "..(age<3600 and math.floor(age/60).."m" or math.floor(age/3600).."h").." ago")
         win.market:SetText(S.marketTitle(S.market)..(about and color("faint","  •  ")..about or ""))
     end
-    if launcher then launcher.badge.set(S.unread()) end
-    S.drawToast(win and win:IsShown() and tab=="Chats")
+    if launcher then launcher.news(S.unread()) end
+    S.drawToast(win and win:IsShown() and tab=="Chats" and S.chatsView=="Chats")
 end
 
 -- Launcher ------------------------------------------------------------------
--- A small button outside the window. Click opens Chats or closes the window, drag moves it.
+-- A button outside the window. Click opens Chats or closes the window, drag moves it.
+local BIG=44
+-- A red circle with a number, on the top right corner of a button.
+local function redBadge(parent,size)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",BIG-size*.65,size*.35);f:SetSize(size,size);f:SetFrameLevel(parent:GetFrameLevel()+10)
+    for i,c in ipairs({{.10,.02,.02},{.89,.13,.13}}) do
+        local t=f:CreateTexture(nil,i==1 and "BACKGROUND" or "BORDER")
+        t:SetPoint("TOPLEFT",i-1,1-i);t:SetSize(size+2-2*i,size+2-2*i);t:SetColorTexture(c[1],c[2],c[3],1)
+        local mask=f:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(t);t:AddMaskTexture(mask)
+    end
+    f.n=text(f,0,-math.floor((size-12)/2),size,"","text",nil,"CENTER")
+    -- White in every theme.
+    function f.set(n) f:SetShown(n>0);f.n:SetText(color("ffffff",n>9 and "9+" or tostring(n))) end
+    f:Hide()
+    return f
+end
 local function buildLauncher()
     local b=CreateFrame("Button",nil,UIParent)
     launcher=b
     -- Above the window, so it can also close a window that covers it.
-    b:SetSize(28,28);b:SetFrameStrata("DIALOG");b:SetAlpha(.7)
+    b:SetSize(BIG,BIG);b:SetFrameStrata("DIALOG");b:SetAlpha(.7)
     b:SetMovable(true);b:SetClampedToScreen(true);b:RegisterForDrag("LeftButton")
     local at=S.db.launcherAt
     if at then b:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",at.x,at.y) else b:SetPoint("LEFT",UIParent,"LEFT",12,0) end
     local edge=b:CreateTexture(nil,"BACKGROUND");edge:SetAllPoints();S.skin(edge,"accent",1)
     local icon=b:CreateTexture(nil,"ARTWORK")
-    icon:SetPoint("TOPLEFT",1,-1);icon:SetSize(26,26)
+    icon:SetPoint("TOPLEFT",1,-1);icon:SetSize(BIG-2,BIG-2)
     icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01");icon:SetTexCoord(.08,.92,.08,.92)
-    b.badge=badge(b,18,6);b.badge:Hide()
-    hint(b,"Thrifty Jenkins",function() return {"Click to open Chats or close the window. Drag to move.","Hide this button in Settings."} end)
+    b.badge=redBadge(b,20)
+    -- Something new is shown brightly, also without the mouse on it.
+    local over,new=false,0
+    local function shine() b:SetAlpha((over or new>0) and 1 or .7) end
+    function b.news(n) new=n;b.badge.set(n);shine() end
+    hint(b,"Thrifty Jenkins",function() return {"Click to open Chats or close the window. Drag to move.","The red circle counts chats with something new.","Hide this button in Settings."} end)
     local enter,leave=b:GetScript("OnEnter"),b:GetScript("OnLeave")
-    b:SetScript("OnEnter",function(self) self:SetAlpha(1);if not self.moving then enter(self) end end)
-    b:SetScript("OnLeave",function(self) self:SetAlpha(.7);leave(self) end)
+    b:SetScript("OnEnter",function(self) over=true;shine();if not self.moving then enter(self) end end)
+    b:SetScript("OnLeave",function(self) over=false;shine();leave(self) end)
     b:SetScript("OnDragStart",function(self) self.moving=true;GameTooltip:Hide();self:StartMoving() end)
     local function drop(self)
         if not self.moving then return end
@@ -675,7 +729,7 @@ local function buildLauncher()
     b:SetScript("OnClick",function(self)
         -- Letting go after a drag is not a click.
         if self.moving or self.dropped==GetTime() then return end
-        if win and win:IsShown() then win:Hide() else S.open();S.show("Chats");S.locateShown() end
+        if win and win:IsShown() then win:Hide() else S.open();S.show("Chats","Chats");S.locateShown() end
     end)
 end
 function S.drawLauncher()

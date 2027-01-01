@@ -156,6 +156,10 @@ function GetServerTime() return math.floor(server) end
 function GetMoney() return gold end
 function GetRealmName() return "Test Realm" end
 function GetNormalizedRealmName() return "TestRealm" end
+local zone,channels,trade,grouped="Orgrimmar",{1,"General",false,2,"Trade - City",false},{},false
+function GetChannelList() return unpack(channels) end
+function IsInGroup() return grouped end
+function GetRealZoneText() return zone end
 function GetCurrentRegion() return 1 end
 function UnitFactionGroup() return "Alliance" end
 function UnitGUID() return "Player-1" end
@@ -180,6 +184,7 @@ local drawPage -- set once the first chats exist
 local queue={}
 local chatFilter;ChatFrameUtil={AddMessageEventFilter=function(event,fn) assert(event=="CHAT_MSG_SYSTEM");chatFilter=fn end}
 C_ChatInfo={InChatMessagingLockdown=function() return false end,SendChatMessage=function(text,kind,_,to)
+    if kind=="CHANNEL" then trade[#trade+1]={text=text,to=to} return end
     assert(kind=="WHISPER" and #text<=255)
     if offline[to] then queue[#queue+1]=function() fire("CHAT_MSG_SYSTEM","No player named '"..to.."' is currently playing.") end return end
     chat[#chat+1]={to=to,text=text,at=clock}
@@ -1339,7 +1344,7 @@ do
         check("a sale is dated by when it happened",#S.sales()==2 and S.sales()[1].at==soldAt and S.sales()[1].name==names[100] and not ticked(names[100]),S.sales()[1].at-soldAt)
         check("not ready within the hour",visible("is on its way.")~=nil and not S.isDelivered(S.sales()[1]))
         S.sales()[1].at,S.sales()[2].at=soldAt-1600,soldAt-700;step(.2);check("ready after an hour, without the mailbox",S.isDelivered(S.sales()[1]) and not S.isDelivered(S.sales()[2]) and visible("is ready to collect.")~=nil)
-        fire("OWNED_AUCTIONS_UPDATED");check("looking again gives the right time",S.sales()[1].at==soldAt)
+        S.sales()[1].at,S.sales()[2].at=soldAt+300,soldAt+1200;fire("OWNED_AUCTIONS_UPDATED");check("looking again gives the right time",S.sales()[1].at==soldAt and S.sales()[2].at==soldAt+900)
         fire("MAIL_SHOW");mailbox={mail(1600000,soldAt+900)};fire("MAIL_INBOX_UPDATE");step(.2)
         check("the mail finds its own sale",#S.sales()==1 and S.sales()[1].auction==11 and S.log()[1].auction==12 and S.log()[1].mail)
         fire("OWNED_AUCTIONS_UPDATED");check("which is not added again",#S.sales()==1)
@@ -1354,12 +1359,17 @@ do
         -- A sale without a purchase and without a known item.
         mailbox={{sold="Farmed Cloth",bid=20000,deposit=0,fee=1000,money=19000,count=5,expires=S.now()+30*86400}};fire("MAIL_INBOX_UPDATE");step(.2)
         check("unknown items show their name",cells("5x Farmed Cloth")=="-- Sold --" and ticked("5x Farmed Cloth"));click("Item");click("Item");click("Item")
+        -- The auction house repeats an old list: the time left is from back then, so the sale seems later.
+        S.db.sales[S.me]={};local sold=S.now()-600
+        browse.owned={gone(1600000,31,sold)};fire("OWNED_AUCTIONS_UPDATED");step(193);fire("OWNED_AUCTIONS_UPDATED")
+        check("an old list does not make the sale later",#S.sales()==1 and math.abs(S.sales()[1].at-sold)<=1,S.sales()[1].at-sold)
+        browse.owned={};mailbox={mail(1600000,sold)};fire("MAIL_INBOX_UPDATE");check("so its mail ends it",#S.sales()==0,#S.sales())
         -- What the version before left behind.
         local log=S.log();for i=#log,1,-1 do table.remove(log,i) end
         log[1]={kind="sold",id=100,name=names[100],qty=1,net=1520000,cut=80000,cost=1200000,bought=1,at=soldAt,got=S.now()}
         S.db.sales[S.me]={{id=100,name="",price=1600000,qty=1,sure=true,auction=21,at=soldAt+800,till=soldAt+3600},{id=100,name="",price=1600000,qty=1,sure=true,auction=22,at=soldAt+800,till=soldAt+4300}}
         S.db.salesDated=nil;fire("PLAYER_LOGIN");check("a collected sale that stayed is removed",#S.sales()==1 and S.sales()[1].auction==22 and S.sales()[1].at==soldAt+700 and log[1].auction==21,#S.sales())
-        log[1].auction=nil;fire("PLAYER_LOGIN");check("once",#S.sales()==1 and S.db.salesDated)
+        log[1].auction=nil;fire("PLAYER_LOGIN");check("once",#S.sales()==1 and S.db.salesDated==2)
         for _=1,#S.log()-logged do table.remove(S.log(),1) end;S.historyChanged()
         S.db.log[S.me]=logs;S.historyChanged()
         mailbox=box;browse.owned=owned;S.db.sales[S.me],S.db.seen[S.me]=sales,seenMail
@@ -1461,6 +1471,16 @@ check("floor breaks even",S.net(S.floorPrice(777700))>=777700,S.net(S.floorPrice
 books[100]={listing(1,100,1100000,"Bob")};step(121);for _=1,20 do step(.3);deliver() end
 a=S.nextSale()
 check("undercuts by one silver",a.price==1099900,a.price)
+do
+    -- The lowest listing counts, however far it is from the usual price.
+    local usual=S.items[100].typical or S.items[100].average
+    local high=math.floor(usual*3/100)*100
+    local price,note,below=S.salePrice(100,nil,{first=high})
+    check("undercuts a high price too",price==high-100 and note:find(", usual price ",1,true)~=nil and not below,price)
+    price=S.salePrice(100,nil,{first=math.floor(usual/2/100)*100});check("and a low one",price==math.floor(usual/2/100)*100-100,price)
+    check("no price before the lowest is known",S.salePrice(100,500000)==nil and S.salePrice(100,500000,{failed="x"})==nil)
+    price,note=S.salePrice(100,nil,{});check("the usual price when nobody sells it",price==math.max(100,math.floor(usual*1.1/100)*100) and note:find("No competition",1,true)~=nil,price)
+end
 check("the listings of the item are shown",visible("On the auction house now: ")~=nil and visible("1 listing, checked")~=nil and visible("Bob")~=nil)
 do
     local coin={};for _,f in ipairs(frames) do if f.kind=="EditBox" and f:IsVisible() then coin[#coin+1]=f end end
@@ -1483,6 +1503,15 @@ do
     coin[1]:SetFocus();coin[1].text="5";row(102);step(.2)
     check("another item starts with its own price",all()==math.floor(b.price/10000).." "..math.floor(b.price/100)%100 .." 0" and not coin[1].focus,all())
     row(100);step(.2)
+end
+do
+    -- On the page: others ask far more than usual.
+    local high=math.floor((S.items[100].typical or S.items[100].average)*3/100)*100
+    books[100]={listing(1,100,high,"Bob")};step(121);step(.3)
+    for _=1,20 do step(.3);deliver() end
+    check("the box has the price below a high listing",S.nextSale().price==high-100 and visible("List Libram of Focus for "..S.money(high-100))~=nil and visible(", usual price ")~=nil,S.nextSale() and S.nextSale().price)
+    if SHOT then drawPage(SHOT("sell-high")) end
+    books[100]={listing(1,100,1100000,"Bob")};step(121);for _=1,20 do step(.3);deliver() end
 end
 check("list click",click("List Libram"))
 check("posted once",#posted==1 and posted[1].price==1099900 and posted[1].bid==nil,#posted)
@@ -2008,12 +2037,126 @@ do
     again:Hide();GameTooltip:Show()
     click("Settings")
 end
+-- The red circle on the button
+do
+    local b
+    for _,f in ipairs(frames) do if f.kind=="Button" and f.parent==UIParent and f.badge and f:IsVisible() then b=f end end
+    local externals,threads=S.db.external[S.me],S.db.chats[S.me]
+    S.db.external[S.me],S.db.chats[S.me]={},{};S.refresh();step(.2)
+    check("nothing new, no red circle",b.w==44 and not b.badge:IsShown() and b.alpha==.7)
+    fire("CHAT_MSG_WHISPER","hello there","Somebody-TestRealm");step(.3)
+    check("a whisper shows a red circle",b.badge:IsVisible() and b.badge.n.text:find("1",1,true)~=nil and b.alpha==1)
+    b.script.OnEnter(b);b.script.OnLeave(b);check("it stays bright",b.alpha==1)
+    S.externals()[1]=nil;S.refresh();step(.2);check("and goes when it is read",not b.badge:IsShown() and b.alpha==.7)
+    S.db.external[S.me],S.db.chats[S.me]=externals,threads;S.refresh();step(.2)
+end
+-- Find Portal, the other part of Chats
+do
+    local externals,threads,faction=S.db.external[S.me],S.db.chats[S.me],UnitFactionGroup
+    S.db.external[S.me],S.db.chats[S.me]={},{};step(10)
+    check("the Alliance has its own cities",S.portals()[1][1]=="Stormwind");UnitFactionGroup=function() return "Horde" end
+    -- The page is built once, so it still has the cities of the Alliance. Build it again for the Horde.
+    local host=CreateFrame("Frame",nil,S.window);host:SetPoint("TOPLEFT",0,-74);host:SetSize(960,526)
+    local draw=S.buildPortals(host)
+    local function press(label) local ok=click(label);draw();return ok end
+    local function pass(s) step(s);draw() end
+    S.show("Chats","Find Portal");step(.2);check("the menu of Chats opens it",S.chatsView=="Find Portal" and visible("Find Portal")~=nil and visible("Port to SW")~=nil and visible("Search name or item")==nil)
+    for _,f in ipairs(frames) do if f.menu and f:IsVisible() and f.text=="Find Portal" then f.script.OnClick(f);break end end;step(.2)
+    check("with both parts",click("Chats") and S.chatsView=="Chats" and visible("Search name or item")~=nil);S.window:Hide();host.parent=UIParent;draw()
+
+    -- Trade chat
+    channels={1,"General - Orgrimmar",false};draw();check("no Trade chat, no post",visible("There is no Trade chat here")~=nil and not press("Port to TB") and S.postPortal(1)==false and #trade==0)
+    channels={1,"General - Orgrimmar",false,2,"Trade - City",true};draw();check("also when it is only for cities",not press("Port to TB"))
+    channels={1,"General",false,2,"Handel",false};check("the second channel in other languages",S.tradeChannel()==2)
+    channels={1,"General - Orgrimmar",false,2,"Services",false,4,"Trade - City",false};draw()
+    check("it says where it posts",visible("Posts once in Trade - City.")~=nil)
+    check("a click posts once",press("Port to TB") and #trade==1 and trade[1].to==4 and trade[1].text=="WTB port to Thunder Bluff from Orgrimmar",trade[1] and trade[1].text)
+    check("not again while waiting",not press("Port to TB") and not press("Port to Org") and S.postPortal(1)==false and #trade==1 and visible("Asked for Thunder Bluff.")~=nil and visible("Waiting ")~=nil)
+    pass(9);check("nothing before 10 seconds",visible("10 seconds have passed")==nil)
+    pass(1.5);check("then it asks",visible("10 seconds have passed")~=nil and visible("Would you like to find mages in the area?")~=nil and not S.window:IsShown())
+    if SHOT then drawPage(SHOT("portal-question")) end
+    local n=#who.sent;click("No");check("No closes it",visible("10 seconds have passed")==nil and #who.sent==n)
+    press("Port to UC");grouped=true;pass(11);check("not when someone invited you",#trade==2 and S.portal.asking==nil and visible("10 seconds have passed")==nil);grouped=false
+    press("Port to TB");pass(11)
+
+    -- Yes looks for mages
+    local blizzard,opened=CreateFrame("Frame"),0;blizzard:RegisterEvent("WHO_LIST_UPDATE");blizzard:SetScript("OnEvent",function() opened=opened+1 end)
+    S.locate({key="x-testrealm",seller="X"},true);step(.3);check("Yes waits for the last search",visible("Yes, in ")~=nil and not click("Yes, in "))
+    who.results={};fire("WHO_LIST_UPDATE");opened=0;step(6);n=#who.sent
+    check("Yes searches here",click("Yes, find mages") and #who.sent==n+1 and who.sent[#who.sent]=='c-"Mage" z-"Orgrimmar" 40-60' and S.window:IsShown() and S.chatsView=="Find Portal",who.sent[#who.sent])
+    draw();check("and says so",visible("Looking for mages...")~=nil and visible("10 seconds have passed")==nil);S.window:Hide()
+    local function mage(name,level,class) return {fullName=name,level=level,filename=class or "MAGE",area="Orgrimmar"} end
+    S.db.blocked[S.playerKey("Blocked")]="Blocked"
+    who.results={mage("Zapper",45),mage("Frosty Bolt",60),mage("Young",39),mage("Stabby",60,"ROGUE"),mage((UnitName()),60),mage("Blocked",60)}
+    fire("WHO_LIST_UPDATE");pass(.3);S.db.blocked[S.playerKey("Blocked")]=nil
+    check("mages of the level are listed, 60 first",#S.mages.list==2 and S.mages.list[1].name=="Frosty Bolt" and visible("Mages in Orgrimmar")~=nil and visible("2 online")~=nil,#S.mages.list)
+    check("without yourself, others and the blocked",visible("Young")==nil and visible("Stabby")==nil)
+    check("the Who window stays closed",opened==0 and who.ui==false);blizzard:UnregisterEvent("WHO_LIST_UPDATE")
+    local function pick(name) for _,f in ipairs(frames) do if f.mage and f.mage.name==name and f:IsVisible() then f.script.OnClick(f);return pass(.2) end end end
+    check("the city of the post is picked",S.portal.city==3 and visible("a port to Thunder Bluff from you")~=nil and S.externals()[1]==nil)
+    n=#chat;pick("Zapper");press("Undercity");check("another can be picked",S.portal.city==2 and visible("a port to Undercity from you")~=nil and #chat==n)
+    press("Ask for an invite")
+    check("the picked mage is asked",#chat==n+1 and chat[#chat].to=="Zapper" and chat[#chat].text=="Hi! I'd like to buy a port to Undercity from you. Could you please inv me?",chat[#chat].text)
+    check("one click is one whisper",not press("Ask for an invite") and #chat==n+1)
+    deliver();pass(.3);check("it shows as asked",visible("Asked")~=nil and visible("Delivered")~=nil and #S.externals()==1 and not S.hasReply(S.externals()[1]))
+    -- An answer with a price is not about one of your auctions.
+    local mine=S.db.mine[S.me];S.db.mine[S.me]={{id=100,name="Libram of Focus",price=10000,qty=1,till=S.now()+600}}
+    fire("CHAT_MSG_WHISPER","sure, 1g for the deal","Zapper-TestRealm");pass(.3)
+    local t=S.externals()[1]
+    check("the answer is in the same chat",visible("sure, 1g for the deal")~=nil and visible("Replied")~=nil and t.id==nil and t.counter==nil and #t.msgs==2 and t.unread==nil);S.db.mine[S.me]=mine
+    pass(6);n=#who.sent;who.results={mage("Frosty Bolt",60)};check("Refresh",press("Refresh") and #who.sent==n+1);fire("WHO_LIST_UPDATE");pass(.3)
+    check("who you write with stays after leaving",#S.mages.list==2 and S.mages.list[2].name=="Zapper" and S.mages.list[2].left and visible("No longer here")~=nil and visible("sure, 1g")~=nil)
+    check("one search at a time",not press("Refresh") and visible("Wait ")~=nil)
+    offline["Frosty Bolt"]=true;pick("Frosty Bolt")
+    press("Ask for an invite");deliver();pass(.3);check("an offline mage is said",visible("Not sent")~=nil and visible("Not delivered, offline")~=nil);offline["Frosty Bolt"]=nil
+    -- A mage you also made an offer to: the two are kept apart.
+    local seller={key=S.playerKey("Frosty Bolt"),seller="Frosty Bolt",id=100,name=names[100],offer=500000,ask=900000,max=600000,resale=900000,state="sent",msgs={{text="offer",me=true,at=S.now()-50}},at=S.now()-50}
+    for i=#S.externals(),1,-1 do S.externals()[i]=nil end;S.threads()[1]=seller
+    local asked=S.db.asked;S.db.asked={}
+    S.writeMage(S.mages.list[1],S.portalText("Orgrimmar"));deliver()
+    check("asking for a portal is no offer",S.askedBefore(100,"Frosty Bolt")==nil and #seller.msgs==2)
+    fire("CHAT_MSG_WHISPER","yes","Frosty Bolt-TestRealm");step(.2);check("and a yes to it accepts none",seller.intent==nil and seller.state=="sent" and seller.unread==1,seller.state)
+    seller.portal=S.now()-1801;fire("CHAT_MSG_WHISPER","yes","Frosty Bolt-TestRealm");step(.2);check("later a yes is about the offer again",seller.intent=="yes" and seller.state=="replied")
+    S.db.asked=asked
+    -- Nobody there, no answer, too soon
+    step(6);zone="Durotar";who.results,S.mages.list={},{};draw();press("Refresh");check("another zone",who.sent[#who.sent]:find("Durotar",1,true)~=nil)
+    fire("WHO_LIST_UPDATE");pass(.3);check("nobody there",visible("No mages here right now")~=nil and visible("Ask for an invite")==nil)
+    step(6);draw();press("Refresh");pass(9);check("no answer is said",visible("WoW did not answer")~=nil and S.mages.busy==nil)
+    S.locate({key="x-testrealm",seller="X"},true);S.findMages();draw();check("too soon is said",visible("Too soon.")~=nil)
+    host:Hide();step(10)
+    -- The real page
+    zone="Orgrimmar";S.db.external[S.me],S.db.chats[S.me]={},{};S.mages.at,S.mages.problem,S.mages.list=nil,nil,{}
+    S.open();S.show("Chats","Find Portal");step(.3);check("an empty page says what to do",visible("Click Find mages")~=nil and visible("Nobody picked")~=nil)
+    if SHOT then
+        drawPage(SHOT("portals-empty"))
+        for i=1,14 do who.results[i]=mage("Mage Number"..i,i<4 and 60 or 62-i) end;click("Find mages");fire("WHO_LIST_UPDATE");step(.3)
+        for _,f in ipairs(frames) do if f.mage and f.mage.name=="Mage Number2" and f:IsVisible() then f.script.OnClick(f);break end end;step(.2)
+        click("Ask for an invite");deliver();fire("CHAT_MSG_WHISPER","sure! inv incoming, tips welcome","Mage Number2-TestRealm");step(.3)
+        fire("CHAT_MSG_WHISPER","hi, is your axe still up?","Buyer-TestRealm");click("Port to IF");step(3)
+        S.portal.asking=nil;drawPage(SHOT("portals"));S.setLook("theme","parchment");step(.2);drawPage(SHOT("portals-parchment"));S.setLook("theme","ledger");step(.2)
+        step(10);click("No")
+    end
+    UnitFactionGroup=faction;who.results={};S.portal={city=1}
+    S.db.external[S.me],S.db.chats[S.me]=externals,threads;S.show("Chats","Chats");step(.2);click("Settings");step(.2)
+end
 -- Phone alerts. The Windows service reads what is saved here, see tests/alerts.py.
 do
     click("Beta")
     local at={};for _,f in ipairs(frames) do if f.alertKey then at[f.alertKey]=f end end
     local a=S.db.alerts
     fire("PLAYER_LOGOUT")
+    do -- The steps to set it up, one at a time.
+        -- Without the reply alert in front of it.
+        local chats=S.allChats;S.allChats=function() return {} end;S.refresh();step(.2)
+        check("the guide starts with the app",visible("search for ntfy")~=nil and visible("Back")==nil)
+        for i,line in ipairs({"tap the + button","develop.battle.net in a browser","Open the auction house in game once","Your PC has to be on"}) do
+            check("step "..i+1,click("Next: ") and visible(line)~=nil)
+            if SHOT then drawPage(SHOT("guide-"..i+1)) end
+        end
+        check("the last one ends it",visible("Next: ")==nil and click("Back") and visible("Open the auction house in game once")~=nil)
+        check("any step can be picked",click("1. Phone app") and visible("search for ntfy")~=nil)
+        S.allChats=chats;S.refresh();step(.2)
+    end
     check("alerts are off by default",visible("Off.")~=nil and not a.on and a.topic==nil and a.list==nil)
     local function tick(k,v) at[k].checked=v;at[k].script.OnClick(at[k]);step(.2) end
     local function enter(k,str) at[k].focus=true;at[k]:SetText(str);at[k].script.OnTextChanged(at[k],true);at[k].script.OnEnterPressed(at[k]);step(.2) end
@@ -2061,7 +2204,7 @@ do
     win=plus.parent.parent.parent.parent
     local function press(b) b.script.OnClick(b);step(.2) end
     local function enter(str) box.focus=true;box:SetText(str);box.script.OnTextChanged(box,true) end
-    local function spot() return (win:GetLeft()+676)*win:GetScale(),(win:GetTop()-522)*win:GetScale() end
+    local function spot() return (win:GetLeft()+676)*win:GetScale(),(win:GetTop()-S.ui.TOP-448)*win:GetScale() end
     local place=win.point
     UIParent.w,UIParent.h=1920,1080
     local x,y=spot()
@@ -2073,10 +2216,10 @@ do
     enter("80");press(minus);check("typed size counts before a step",S.set.scale==75,S.set.scale)
     enter("abc");box:ClearFocus();step(.2);check("bad size goes back",S.set.scale==75 and box.text=="75%",box.text)
     enter("1");box:ClearFocus();step(.2);press(minus);check("smallest size",S.set.scale==50,S.set.scale)
-    enter("999");box:ClearFocus();step(.2);check("largest size fits the screen",S.set.scale==180 and win.h*win:GetScale()<=1080 and win.w*win:GetScale()<=1920,S.set.scale)
-    press(plus);check("no larger than fits",S.set.scale==180,S.set.scale)
+    enter("999");box:ClearFocus();step(.2);check("largest size fits the screen",S.set.scale==175 and win.h*win:GetScale()<=1080 and win.w*win:GetScale()<=1920,S.set.scale)
+    press(plus);check("no larger than fits",S.set.scale==175,S.set.scale)
     UIParent.w,UIParent.h=1000,700;S.refresh();step(.2)
-    check("smaller screen shrinks the window, not the setting",win:GetScale()==1.04 and S.set.scale==180,win:GetScale())
+    check("smaller screen shrinks the window, not the setting",win:GetScale()==1.04 and S.set.scale==175,win:GetScale())
     press(default);check("default size",S.set.scale==100 and win:GetScale()==1 and box.text=="100%",box.text)
     win.point=place
 end
@@ -2198,6 +2341,8 @@ do
     S.set.hoverChart=false;row.script.OnEnter(row);check("graph can be turned off",not graph:IsVisible());S.set.hoverChart=true
     -- Resting on a row asks for the price now.
     do
+        -- A lookup that is still on its way goes first, as its answer would be lost with the queue below.
+        for _=1,40 do if not S.searching() then break end;step(.3);deliver() end
         local at,keep,lives,send,sent=S.atAH,books[100],S.live,C_AuctionHouse.SendSearchQuery,0
         C_AuctionHouse.SendSearchQuery=function(...) sent=sent+1;return send(...) end
         S.live={};S.rerank();books[100]={listing(1,100,950000,"Annie"),listing(2,100,970000,"Bob")};queue={}

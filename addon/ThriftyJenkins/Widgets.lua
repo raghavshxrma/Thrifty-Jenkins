@@ -1,8 +1,8 @@
 -- Widgets: the flat, themed building blocks of every page. x and y count from the top left, y is negative.
 local _,S=...
 local WHITE="Interface\\Buttons\\WHITE8x8"
-local W,H=960,600       -- the window
-local TOP=74            -- its header, above every page
+local W,H=960,614       -- the window
+local TOP=88            -- its header, above every page
 local color=S.ink
 
 local function text(parent,x,y,w,str,role,size,align)

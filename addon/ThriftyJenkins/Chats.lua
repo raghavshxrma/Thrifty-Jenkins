@@ -283,7 +283,8 @@ function S.fill(template,t,offer)
     return text
 end
 -- Returns true, or false and the reason. The conversation updates when WoW confirms the whisper.
-function S.whisper(t,text)
+-- portal is true for a message to a mage, which has nothing to do with the item of the chat.
+function S.whisper(t,text,portal)
     if text=="" then return false,"Write a message first." end
     if #text>255 then return false,"The message is longer than 255 characters." end
     if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return false,"Whispers are blocked here right now." end
@@ -291,16 +292,18 @@ function S.whisper(t,text)
     if not ok then return false,"WoW refused the whisper." end
     t.pendingAt=S.now()
     t.outbox=t.outbox or {}
-    table.insert(t.outbox,{text=text,at=S.now(),id=t.id})
+    table.insert(t.outbox,{text=text,at=S.now(),id=not portal and t.id or nil,portal=portal})
     S.refresh()
     return true
 end
+-- The item a message on its way is about.
+local function itemOf(t,entry) return not entry.portal and (entry.id or t.id) or nil end
 -- Messages WoW has not confirmed. failed holds the reason once we stop waiting.
 local function settle(t,reason)
     for _,o in ipairs(t.outbox or {}) do o.failed=o.failed or reason end
 end
 function S.retry(t,entry)
-    local ok,why=S.whisper(t,entry.text)
+    local ok,why=S.whisper(t,entry.text,entry.portal)
     if not ok then return false,why end
     for i,o in ipairs(t.outbox) do if o==entry then table.remove(t.outbox,i);break end end
     if t.state=="offline" then t.state="sending";S.db.contacts[t.key]=S.now() end
@@ -484,6 +487,9 @@ S.on("PLAYER_LOGIN",function()
         end
     end
 end)
+-- True while what someone writes is most likely about the portal you asked them for, so "sure, 1g" is no answer to an offer.
+-- t.portal is when you last wrote them about one.
+function S.askedPortal(t) return t.portal~=nil and S.now()-t.portal<1800 end
 -- What a seller's message means for the offer in their chat.
 local function hear(t,text)
     local intent,price,flag=S.readReply(text,t.offer)
@@ -536,7 +542,7 @@ local function revive(player,text)
     local old,at=nil,nil
     for i,x in ipairs(S.externals()) do if x.key==key then old,at=x,i;break end end
     local id,x=lastOffer(key,S.now())
-    if not id or old and old.id and (old.at or 0)>=x.at or aboutMine(text,id) then return end
+    if not id or old and (old.id and (old.at or 0)>=x.at or S.askedPortal(old)) or aboutMine(text,id) then return end
     -- What they asked about your auction before that stays a chat of its own.
     local t=old and not old.id and old or nil
     if t then table.remove(S.externals(),at)
@@ -555,7 +561,7 @@ S.on("PLAYER_LOGIN",function()
         local t,at=list[i],nil
         for _,m in ipairs(t.msgs) do if not m.me then at=m.at end end
         local id,x
-        if at and not t.id and not S.thread(t.seller) and not S.db.blocked[t.key] then id,x=lastOffer(t.key,at) end
+        if at and not t.id and not t.portal and not S.thread(t.seller) and not S.db.blocked[t.key] then id,x=lastOffer(t.key,at) end
         for _,m in ipairs(id and t.msgs or {}) do if not m.me and m.at>=x.at and aboutMine(m.text,id) then id=nil;break end end
         if id then
             local closed,offered=t.state=="closed",x.at
@@ -584,7 +590,7 @@ local function external(player,text)
     end
     seen(key,true)
     add(t,text)
-    readItem(t,text)
+    if not S.askedPortal(t) or text:find("|Hitem:",1,true) then readItem(t,text) end
     t.state,t.was="replied",nil
     t.unread=(tonumber(t.unread) or 0)+1
     if S.set.sound and PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.TELL_MESSAGE or 3081) end
@@ -604,7 +610,7 @@ S.on("CHAT_MSG_WHISPER_INFORM",function(text,player)
     if not at then for i,o in ipairs(t.outbox or {}) do if not o.failed then at=i;break end end end
     if at then
         -- WoW confirms only what it delivered, so the seller is online. Whispers typed in the normal chat do not count.
-        local id=table.remove(t.outbox,at).id or t.id
+        local id=itemOf(t,table.remove(t.outbox,at))
         if id and not t.external then remember(id,t,S.now(),S.me) end
     end
     if not t.outbox or not t.outbox[1] then t.pendingAt=nil end
@@ -620,7 +626,7 @@ S.on("CHAT_MSG_WHISPER",function(text,player)
     if not t then return external(player,text) end
     seen(t.key,true)
     add(t,text)
-    hear(t,text)
+    if not S.askedPortal(t) or S.readReply(text)=="stop" then hear(t,text) end
     t.unread=(tonumber(t.unread) or 0)+1
     if S.set.sound and PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.TELL_MESSAGE or 3081) end
     S.touch(t)
@@ -635,7 +641,7 @@ S.on("CHAT_MSG_SYSTEM",function(text,...)
         t.pendingAt=nil
         seen(t.key,false)
         for _,o in ipairs(t.outbox or {}) do
-            local id=o.id or t.id
+            local id=itemOf(t,o)
             if not o.failed and id and not t.external then remember(id,t,S.now(),S.me,true) end
         end
         settle(t,"Not delivered, offline")
@@ -658,31 +664,50 @@ local places,looking,muted,lastWho,sendingWho={},nil,nil,-math.huge,false
 local whoFrame=CreateFrame("Frame")
 whoFrame:RegisterEvent("WHO_LIST_UPDATE")
 local function finishLookup()
+    local was=looking
     looking=nil
     for _,f in ipairs(muted or {}) do f:RegisterEvent("WHO_LIST_UPDATE") end
     muted=nil
     C_FriendList.SetWhoToUi(false)
+    if was and not was.done and was.lost then was.lost() end
     S.refresh()
 end
+-- Sends a /who. job has use(), which runs once the results are there, and optionally lost(), for when none came. False if WoW cannot do it.
+local function lookUp(query,job)
+    if not (C_FriendList and C_FriendList.SendWho and C_FriendList.SetWhoToUi) then return false end
+    muted={}
+    for _,f in ipairs({GetFramesRegisteredForEvent("WHO_LIST_UPDATE")}) do
+        if f~=whoFrame then muted[#muted+1]=f;f:UnregisterEvent("WHO_LIST_UPDATE") end
+    end
+    job.at=GetTime()
+    looking,lastWho=job,job.at
+    C_FriendList.SetWhoToUi(true)
+    sendingWho=true
+    local ok=pcall(C_FriendList.SendWho,query,Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Social)
+    sendingWho=false
+    if not ok then finishLookup() end
+    S.refresh()
+    return ok
+end
+-- Seconds until WoW takes the next one.
+function S.whoWait() return math.max(looking and 1 or 0,math.ceil(WHO_GAP-(GetTime()-lastWho))) end
 -- Returns the last known place: area (nil when not found) and at. The second value is true during a lookup.
 function S.place(t) return places[t.key],looking~=nil and looking.key==t.key end
 -- Call only from a click or key press. Without force, a place from the last seconds is good enough.
 function S.locate(t,force)
     local known=places[t.key]
     if looking or GetTime()-lastWho<WHO_GAP or not force and (S.online(t)==false or known and S.now()-known.at<EVERY) then return false end
-    if not (C_FriendList and C_FriendList.SendWho and C_FriendList.SetWhoToUi) then return false end
-    muted={}
-    for _,f in ipairs({GetFramesRegisteredForEvent("WHO_LIST_UPDATE")}) do
-        if f~=whoFrame then muted[#muted+1]=f;f:UnregisterEvent("WHO_LIST_UPDATE") end
-    end
-    looking,lastWho={key=t.key,at=GetTime()},GetTime()
-    C_FriendList.SetWhoToUi(true)
-    sendingWho=true
-    local ok=pcall(C_FriendList.SendWho,'n-"'..S.shortName(t.seller)..'"',Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Social)
-    sendingWho=false
-    if not ok then finishLookup() end
-    S.refresh()
-    return ok
+    local key=t.key
+    return lookUp('n-"'..S.shortName(t.seller)..'"',{key=key,use=function()
+        local place={at=S.now()}
+        -- The name search also finds longer names that contain this one.
+        for i=1,S.plain((C_FriendList.GetNumWhoResults())) or 0 do
+            local info=C_FriendList.GetWhoInfo(i)
+            local name=info and S.plain(info.fullName)
+            if name and S.playerKey(name)==key then place.area=S.plain(info.area);seen(key,true);break end
+        end
+        places[key]=place
+    end})
 end
 -- Your own /who takes over, so its result shows as usual.
 if C_FriendList and C_FriendList.SendWho then
@@ -690,19 +715,124 @@ if C_FriendList and C_FriendList.SendWho then
 end
 whoFrame:SetScript("OnEvent",function()
     if not looking or looking.done then return end
-    local place={at=S.now()}
-    -- The name search also finds longer names that contain this one.
-    for i=1,S.plain((C_FriendList.GetNumWhoResults())) or 0 do
-        local info=C_FriendList.GetWhoInfo(i)
-        local name=info and S.plain(info.fullName)
-        if name and S.playerKey(name)==looking.key then place.area=S.plain(info.area);seen(looking.key,true);break end
-    end
-    places[looking.key]=place
+    looking.use()
     -- The other frames come back on the next tick, after this event has passed them by.
     looking.done=true
     S.refresh()
 end)
 S.onTick(function(now) if looking and (looking.done or now-looking.at>WHO_WAIT) then finishLookup() end end)
+
+-- Mages for a portal --------------------------------------------------------
+-- The mages where you are, from a /who like above. Not saved, but the chats with those you write to are.
+local LOW,HIGH=40,60
+S.mages={list={}} -- also zone, at, total (how many WoW found), busy, and problem: why there is no result
+-- The chat with a mage. It only joins the others once you write to them.
+function S.mageChat(m)
+    local t=anyChat(m.name)
+    if t then return t end
+    if not m.chat then
+        local r=recent[m.key]
+        m.chat={key=m.key,seller=m.name,external=true,state="sent",msgs=r and S.now()-r.at<=RECENT and r.msgs or {}}
+    end
+    return m.chat
+end
+-- Call only from a click or key press.
+function S.findMages()
+    local g=S.mages
+    if g.busy then return end
+    if S.whoWait()>0 then g.problem="Too soon. Try again in a moment.";return S.refresh() end
+    local zone=S.plain(GetRealZoneText and GetRealZoneText())
+    if zone=="" then zone=nil end
+    local class=LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE.MAGE or "Mage"
+    g.busy,g.problem=true,nil
+    local ok=lookUp('c-"'..class..'"'..(zone and ' z-"'..zone..'"' or "").." "..LOW.."-"..HIGH,{
+        lost=function() g.busy,g.problem=nil,"WoW did not answer. Try again." end,
+        use=function()
+            local first,last=UnitName("player")
+            local me=first and S.playerKey(last and last~="" and S.noRealms() and first.." "..last or first)
+            local list,has={},{}
+            local n,total=C_FriendList.GetNumWhoResults()
+            for i=1,S.plain(n) or 0 do
+                local info=C_FriendList.GetWhoInfo(i)
+                local name,level=info and S.plain(info.fullName),info and S.plain(info.level) or 0
+                local key=name and S.playerKey(name)
+                if key and key~=me and not has[key] and not S.db.blocked[key] and (info.filename==nil or S.plain(info.filename)=="MAGE") and level>=LOW and level<=HIGH then
+                    has[key]=true
+                    list[#list+1]={key=key,name=name,level=level,area=S.plain(info.area)}
+                    places[key]={at=S.now(),area=S.plain(info.area)}
+                    seen(key,true)
+                end
+            end
+            -- Who you are writing with stays, also when they left.
+            for _,m in ipairs(g.list) do
+                if not has[m.key] and S.askedPortal(S.mageChat(m)) then m.left=true;list[#list+1]=m end
+            end
+            for _,m in ipairs(list) do m.talking=S.askedPortal(S.mageChat(m)) end
+            table.sort(list,function(a,b)
+                if (a.left or false)~=(b.left or false) then return not a.left end
+                if a.level~=b.level then return a.level>b.level end
+                if a.talking~=b.talking then return a.talking end
+                return a.name<b.name
+            end)
+            g.list,g.zone,g.at,g.busy,g.total=list,zone,S.now(),nil,S.plain(total)
+        end})
+    if not ok then g.busy,g.problem=nil,"WoW refused the search. Try again." end
+    S.refresh()
+end
+-- Returns true, or false and the reason.
+function S.writeMage(m,text)
+    local t=S.mageChat(m)
+    local ok,why=S.whisper(t,text,true)
+    if ok then t.portal=S.now();S.touch(t) end
+    return ok,why
+end
+-- The cities your faction has portals to: name and what the button says.
+function S.portals()
+    if UnitFactionGroup("player")=="Alliance" then return {{"Stormwind","Port to SW"},{"Ironforge","Port to IF"},{"Darnassus","Port to Darn"}} end
+    return {{"Orgrimmar","Port to Org"},{"Undercity","Port to UC"},{"Thunder Bluff","Port to TB"}}
+end
+function S.portalText(city) return "Hi! I'd like to buy a port to "..city.." from you. Could you please inv me?" end
+-- The same in Trade chat, for everyone. asking is true once WAIT seconds have passed without an invite, until it is answered.
+local WAIT=10
+S.portal={city=1} -- also posted (the city that was asked for), due and asking
+function S.tradeText(city)
+    local zone=S.plain(GetRealZoneText and GetRealZoneText())
+    return "WTB port to "..city..(zone and zone~="" and zone~=city and " from "..zone or "")
+end
+-- The number and name of the Trade channel, or nil where there is none. In other languages than English it is the second one.
+function S.tradeChannel()
+    local list={GetChannelList()}
+    local second
+    for i=1,#list,3 do
+        local id,name,off=S.plain(list[i]),S.plain(list[i+1]),S.plain(list[i+2])
+        if id and type(name)=="string" and not off then
+            if name:find("^Trade") then return id,name end
+            if id==2 then second=name end
+        end
+    end
+    if second then return 2,second end
+end
+-- Call only from a click, WoW requires one. i is the place of the city in S.portals(). Returns true, or false and the reason.
+function S.postPortal(i)
+    local p=S.portal
+    if p.due then return false,"You just posted." end
+    local id=S.tradeChannel()
+    if not id then return false,"There is no Trade chat here. Go to a city first." end
+    if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return false,"Messages are blocked here right now." end
+    local city=S.portals()[i][1]
+    if not pcall(C_ChatInfo.SendChatMessage,S.tradeText(city),"CHANNEL",nil,id) then return false,"WoW refused the message." end
+    p.city,p.posted,p.at,p.due,p.asking,p.grouped=i,city,S.now(),GetTime()+WAIT,nil,IsInGroup() and true or false
+    S.refresh()
+    return true
+end
+S.onTick(function(now)
+    local p=S.portal
+    if not p.due or now<p.due then return end
+    p.due=nil
+    -- Someone already invited you.
+    p.asking=(p.grouped or not IsInGroup()) and true or nil
+    S.refresh()
+end)
 
 -- Next steps ----------------------------------------------------------------
 function S.accept(t,price)

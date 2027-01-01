@@ -20,7 +20,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | --- | --- |
 | Deals | Click an item. Its sellers load from the live auction house. Click **Whisper all**. Or check several items and click **Whisper checked items**. |
 | Chats | A messenger with bubbles, search, drafts and delivery status. Each reply is read for a yes, a no or a price, and the next step is one button. |
-| Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
+| Sell | Bought items are priced 1 silver below the lowest live listing of others, but not below what you paid plus the cut. The live listings are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
 | Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. The bar at the left is red while you are undercut, orange when someone has your price, and green when you are the cheapest. |
 | History | Profit today, this week and in total, return and win rate, over a graph of your profit per day for 7, 14 or 30 days. Below it are your best flip and item, the items that earn you the most, and your last sales. Click a day in the graph to list what you sold that day, with what you paid, the profit, and whether it sold on the auction house or to a buyer in a trade. Click the tab again to pick the **Ledger**: every purchase, listing and sale line by line. **Sold** has only the sales, with the deposits you lost on each item before it sold. **Sales** adds them up for each item: copies sold, average profit on each, lost deposits and total profit. **All my characters** counts for both. |
 | Settings | The cogwheel at the top right. Six sections: Deal limits, Offers, Messages, Appearance, General and Beta, which has [phone alerts](#phone-alerts-beta). The version and its release date are at the bottom left. |
@@ -51,6 +51,12 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   **x** clears it. Items stay checked while you search for the next one, and **Whisper checked items** whispers all of them, also those the
   search hides. **Scan** and the checkbox in the title row only cover the items the search found.
 - Deals whose price is falling (last 2 days against the days before) rank lower the steeper the drop. From 10% down, 7D avg is red.
+- The button on the screen opens Chats. A red circle on its corner counts the chats with something new. Drag it to move it, or hide it in Settings, General.
+- **Find Portal**: click the **Chats** tab while it is open to pick it. **Port to Org**, **Port to UC** and **Port to TB** post once in Trade chat that you want
+  to buy a port there. 10 seconds later a window asks whether to look for mages, unless someone invited you by then. **Yes** lists the mages of level 40
+  to 60 in the zone you are in, level 60 first. Pick one and where you want to go, and **Ask for an invite** whispers them. Each click whispers one mage.
+  Their answer shows beside the list, and in Chats under **External**. The Alliance gets Stormwind, Ironforge and Darnassus. WoW allows a search every 5
+  seconds and shows at most 50 players.
 - Hover over an item in any list for its last 7 days. At the top is the lowest ask now, compared with its 7 day average, then what it sold for, its
   lowest price, sales a day and how many are listed. Below, three charts share one time axis: the lowest ask of every hour as a line with a dot for
   each sale price, the units sold, and the units listed. The bottom line has the last sale and the profit at the ask and at your offer. Sales are
@@ -172,11 +178,16 @@ them to update again. `updates=off` in `config.ini` also turns updates off, what
 
 The service can send a message to your phone when a listing sells, also while WoW is closed. It is off until you set it up in Settings, Beta:
 
-1. Install the free [ntfy](https://ntfy.sh) app on your phone and allow its notifications.
-2. Check **Send a message to my phone when a listing sells**. In the app, subscribe to the channel name shown there. Anyone who knows the name can read the
-   messages, so keep it private.
-3. Sign in at [develop.battle.net](https://develop.battle.net), create a client under API Access, and paste its ID and secret.
-4. Click **Save and reload**. The first message says how many of your listings were found, or what is wrong.
+1. **Phone app.** Install the free [ntfy](https://ntfy.sh) app from the App Store or Google Play. It needs no account. Open it once and allow its notifications.
+2. **Channel.** Check **Send a message to my phone when a listing sells**. In the app, tap **+**, type the channel name exactly as the addon shows it, and
+   subscribe. Anyone who knows the name can read the messages, so keep it private.
+3. **Blizzard key.** Log in at [develop.battle.net](https://develop.battle.net). Blizzard may ask for the Battle.net Authenticator. Click **API Access**, then
+   **Create Client**. Give it a name nobody else uses, `https://localhost` as the redirect URL, no service URL, and "Personal auction alerts" as the intended
+   use. Open the new client, and copy its ID and its secret into the addon. Press Enter after each.
+4. **Turn it on.** Open the auction house once, so the addon knows your listings, then click **Save and reload**. Within a few minutes the first message says how
+   many of them were found, or what is wrong.
+
+The same steps are in Settings, Beta, one at a time.
 
 Blizzard publishes all auctions about once an hour. The service looks for your auction numbers there: one that was listed and is gone before its time
 ran out was sold. So:

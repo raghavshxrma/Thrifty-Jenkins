@@ -261,7 +261,7 @@ S.on("AUCTION_HOUSE_AUCTION_CREATED",changed)
 S.on("AUCTION_CANCELED",changed)
 local function copyKey(k) return {itemID=S.plain(k.itemID),itemLevel=S.plain(k.itemLevel) or 0,itemSuffix=S.plain(k.itemSuffix) or 0,battlePetSpeciesID=S.plain(k.battlePetSpeciesID) or 0} end
 -- Auctions that sold and whose gold was not seen in the mailbox yet, oldest first: like a listing, with at, when it sold,
--- and sure if WoW named the auction and not only the item.
+-- sure if WoW named the auction and not only the item, and till, when its gold arrives.
 local DELIVERY,ARRIVES,TWICE=3600,7200,5 -- seconds: gold is in the mail an hour after the sale, and one sale can be announced twice at once
 function S.sales()
     S.db.sales[S.me]=S.db.sales[S.me] or {}
@@ -289,7 +289,7 @@ local function noteSold(name,auction)
     wantOwned=true
     if not best then return end
     local l=table.remove(list,best)
-    l.at,l.sure=now,auction~=nil and l.auction==auction or nil
+    l.at,l.till,l.sure=now,now+DELIVERY,auction~=nil and l.auction==auction or nil
     sales[#sales+1]=l
     S.db.mine[S.me]=list
     S.refresh()
@@ -314,10 +314,10 @@ function S.saleArrived(name,qty,gross,at)
     end
     return best and table.remove(sales,best)
 end
--- Version 2026.1230.3 dated a sale by when the auction house was opened, so its mail did not end it. Done once.
+-- Older versions could date a sale too late, so its mail did not end it. Done once after an update that fixes this.
 S.on("PLAYER_LOGIN",function()
-    if S.db.salesDated then return end
-    S.db.salesDated=true
+    if S.db.salesDated==2 then return end
+    S.db.salesDated=2
     for who,sales in pairs(S.db.sales) do
         for i=#sales,1,-1 do
             local s=sales[i]
@@ -336,7 +336,9 @@ S.on("MAIL_INBOX_UPDATE",function()
     for i=#sales,1,-1 do if S.now()-sales[i].at>ARRIVES then table.remove(sales,i) end end
     S.refresh()
 end)
--- The auction house knows best which auctions sold.
+-- The auction house knows best which auctions sold. It can repeat an old list with the time left it had back then, which makes a sale
+-- look later than it was. So the earliest time counts.
+local function soldBy(s,at) s.at=math.min(s.at,at or s.at);s.till=s.at+DELIVERY end
 local function readSales(owned,sold)
     local sales,up,known=S.sales(),{},{}
     for _,l in ipairs(owned) do up[l.auction or 0]=true end
@@ -349,11 +351,11 @@ local function readSales(owned,sold)
     for _,l in ipairs(sold) do
         local s=known[l.auction]
         if s then
-            if not s.kind then s.at=l.at or s.at end -- not an entry of the log
+            if not s.kind then soldBy(s,l.at) end -- not an entry of the log
         else
             local same
             for _,x in ipairs(sales) do if not x.auction and x.id==l.id and x.qty==l.qty and x.price==l.price then same=x;break end end
-            if same then same.auction,same.sure,same.at=l.auction,true,l.at or same.at
+            if same then same.auction,same.sure=l.auction,true;soldBy(same,l.at)
             else l.at,l.sure=l.at or S.now(),true;sales[#sales+1]=l end
         end
     end

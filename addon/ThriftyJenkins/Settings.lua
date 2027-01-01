@@ -272,6 +272,36 @@ function S.buildSettings(p)
         end
     end
 
+    -- How to set up phone alerts: the name of each step and what to do.
+    local GUIDE={
+        {"1. Phone app","On your phone, open the App Store (iPhone) or Google Play (Android) and search for ntfy.",
+            "Install it. It is free and you do not need an account.",
+            "Open it once. When your phone asks whether ntfy may send you notifications, tap Allow.",
+            "Did that question not come, or did you tap No? Turn them on in your phone's settings, under Notifications, ntfy."},
+        {"2. Channel","In the box above, check \"Send a message to my phone when a listing sells\". A name appears next to Channel.",
+            "In the ntfy app on your phone, tap the + button to subscribe to a topic. Topic is their word for channel.",
+            "Type the channel name exactly as it is shown above, with the dash. Capital letters count.",
+            "Leave all other options as they are and tap Subscribe. An empty channel opens, and that is fine for now.",
+            "Keep the name to yourself. Anyone who knows it can read your messages."},
+        {"3. Blizzard key","On your PC, open develop.battle.net in a browser and log in with your Battle.net account.",
+            "Blizzard may ask for the Battle.net Authenticator, a free phone app. Without it you may not be able to go on.",
+            "Click API Access at the top, then Create Client.",
+            "Name: anything nobody else uses, like Auction alerts 4821. Redirect URL: https://localhost. Service URL: say you have none.",
+            "Intended use: Personal auction alerts. Save, then open your new client to see its Client ID and Client Secret.",
+            "Copy the ID, click its box above, press Ctrl+V, then Enter. Do the same with the secret. Never share the secret."},
+        {"4. Turn it on","Check the line above this box. It says Ready in green, or names what is still missing.",
+            "Open the auction house in game once, so the addon knows what you have listed.",
+            "Come back here and click Save and reload.",
+            "Within a few minutes your phone gets \"Alerts are on\", with how many of your listings were found.",
+            "Nothing after 10 minutes? Compare the channel name in the app letter by letter, and check that notifications are allowed.",
+            "\"Alerts are not working yet\"? The message says why. Most often the ID or secret was not copied completely."},
+        {"Good to know","Your PC has to be on. WoW can be closed.",
+            "An alert can come up to about an hour after the sale, because Blizzard updates its list that often.",
+            "After you list something new, log out or click Save and reload. Only then is it watched.",
+            "While you play nothing is sent, unless you check \"Also while WoW is open\".",
+            "Only the auction houses you picked at installation are watched.",
+            "Messages pass through ntfy.sh, a free public service."},
+    }
     -- Unfinished features, each off until it is turned on.
     local function beta(f)
         local card=panel(f,X,-10,WIDE,292)
@@ -315,16 +345,26 @@ function S.buildSettings(p)
                 or color("good","Ready. Save and reload, and your phone gets a first message within a few minutes."))
         end
 
-        card=panel(f,X,-312,WIDE,168)
-        text(card,16,-14,300,"How to set it up","head","M")
-        for i,line in ipairs({"1.  Install the free ntfy app on your phone and allow its notifications.",
-            "2.  Turn alerts on above. In the app, tap + and subscribe to the channel name shown there.",
-            "3.  Sign in at develop.battle.net, create a client under API Access, and paste its ID and secret above.",
-            "4.  Click Save and reload. The first message says how many of your listings were found."}) do
-            text(card,16,-40-(i-1)*19,WIDE-32,line)
+        -- One step at a time, so that each has room for everything a first-time reader needs.
+        card=panel(f,X,-312,WIDE,204)
+        text(card,16,-14,200,"How to set it up","head","M")
+        local step,lines=1,{}
+        for i=1,6 do lines[i]={text(card,16,-50-(i-1)*19,16,"","head"),text(card,34,-50-(i-1)*19,WIDE-50,"")} end
+        local names={}
+        for i,g in ipairs(GUIDE) do names[i]={g[1],i==#GUIDE and 104 or 100} end
+        local tabs=U.segments(card,WIDE-16-4*104-104,-10,names,function(i) step=i;S.refresh() end,22)
+        local back=button(card,16,-172,90,"Back",function() step=step-1;S.refresh() end,"normal",22)
+        local onward=button(card,WIDE-16-170,-172,170,"",function() step=step+1;S.refresh() end,"normal",22)
+        boxes[#boxes+1]=function()
+            tabs.set(step)
+            local g=GUIDE[step]
+            for i,l in ipairs(lines) do
+                local line=g[i+1]
+                l[1]:SetText(line and (step==#GUIDE and "•" or i..".") or "");l[2]:SetText(line or "")
+            end
+            back:SetShown(step>1);onward:SetShown(step<#GUIDE)
+            if step<#GUIDE then onward:SetText("Next: "..GUIDE[step+1][1]:gsub("^%d+%. ","")) end
         end
-        para(card,16,-122,WIDE-32,42,"Your PC has to be on. Alerts come up to about an hour after a sale, because Blizzard updates its list that often. "
-            .."Only auction houses you picked at installation count. Messages pass through ntfy.sh, a free public service.","muted")
     end
 
     -- Sections

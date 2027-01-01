@@ -201,18 +201,21 @@ local function silver(price)
 end
 -- Lowest price that returns your cost after the cut.
 function S.floorPrice(cost) return cost and math.ceil(cost/.95/100)*100 end
+-- The price to list for: just below the lowest listing of others, as soon as that is known. The usual price only counts when nobody
+-- else is selling the item.
 function S.salePrice(id,cost,live)
+    if not live then return nil,"Looking up the lowest price" end
+    if live.failed then return nil,"The lowest price could not be loaded" end
     local item=S.items[id]
     local floor=S.floorPrice(cost)
     local usual=item and (item.typical or item.average)
     local price,note
-    if live and live.first then
+    if live.first then
         price=silver(live.first-1)
         note="Undercuts "..S.money(live.first)
         if live.own and live.own<=live.first then price,note=live.own,"Matches your own listing" end
-        if usual and price>usual*1.5 then price,note=silver(usual*1.25),"Others ask far above the usual price" end
-    elseif usual then price,note=silver(usual*1.1),live and "No competition. Usual price plus 10%" or "Usual price"
-    end
+        if usual and price>usual*1.5 then note=note..", usual price "..S.money(silver(usual)) end
+    elseif usual then price,note=silver(usual*1.1),"No competition. Usual price plus 10%" end
     if price and floor and price<floor then return floor,"Market is below your cost. Consider waiting",true end
     return price,note
 end

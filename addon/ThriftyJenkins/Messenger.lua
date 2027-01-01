@@ -496,7 +496,7 @@ function S.drawToast(reading)
         local hi=toast:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.04)
         local x=button(toast,298,-4,22,"x",function() dismissed=toast.id;toast:Hide() end,"ghost",22)
         hint(x,"Dismiss",function() return {"The reply stays unread in Chats."} end)
-        toast:SetScript("OnMouseUp",function() local t=toast.thread;S.open();S.show("Chats");S.showThread(t) end)
+        toast:SetScript("OnMouseUp",function() local t=toast.thread;S.open();S.show("Chats","Chats");S.showThread(t) end)
         buildFollowUps()
     end
     toast:SetScale(S.scale()/100)
@@ -590,6 +590,184 @@ function S.drawTradeChat()
     box:Show()
     box.talk.update(t)
 end
--- WoW has no single event for everything that can change in a trade.
+
+-- Find Portal -------------------------------------------------------------------
+-- The other part of the Chats page: ask for a portal in Trade chat, then whisper the mages where you are.
+function S.buildPortals(p)
+    local cities=S.portals()
+    local key,mage,problem,refused,offset=nil,nil,nil,nil,0
+    -- Trade chat
+    local trade=panel(p,10,-10,940,88)
+    text(trade,14,-13,420,"Ask in Trade chat","text","M")
+    local where=text(trade,14,-35,470,"","muted")
+    local posted=text(trade,14,-57,470,"")
+    local posts={}
+    for i,c in ipairs(cities) do
+        posts[i]=button(trade,940-14-(4-i)*140+8,-28,132,c[2],function()
+            local ok,why=S.postPortal(i)
+            refused=not ok and why or nil
+            S.refresh()
+        end,"primary",32)
+        hint(posts[i],"Post once in Trade chat",function() return {S.tradeText(c[1]),"10 seconds later you are asked whether to look for mages."} end)
+    end
+
+    -- The mages
+    local TALL,SIDE,FITS,EACH=410,320,9,38
+    local side=panel(p,10,-106,SIDE,TALL)
+    local title=text(side,14,-12,SIDE-28,"","text","M")
+    local about=text(side,14,-33,190,"","muted")
+    local again=button(side,SIDE-110,-28,98,"",S.findMages,"normal",22)
+    ui.rect(side,1,-58,SIDE-2,1,"line")
+    local none=ui.empty(side,20,-160,SIDE-40)
+    local area=CreateFrame("Frame",nil,side)
+    area:SetPoint("TOPLEFT",1,-62);area:SetSize(SIDE-2,FITS*EACH);area:EnableMouseWheel(true)
+    area:SetScript("OnMouseWheel",function(_,d) offset=offset-d;S.refresh() end)
+    local bar=ui.scrollbar(side,SIDE-10,-64,FITS*EACH-4,function(to) offset=math.floor(to+.5);S.refresh() end)
+    local rows={}
+    for i=1,FITS do
+        local r=CreateFrame("Button",nil,area)
+        r:SetPoint("TOPLEFT",0,-(i-1)*EACH);r:SetSize(SIDE-13,EACH-1)
+        r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints();S.skin(r.bg,"soft",1)
+        r.mark=ui.rect(r,0,0,3,EACH-1,"accent")
+        local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.06)
+        r.light=ui.light(r,12,-9)
+        r.name=text(r,27,-6,200,"")
+        r.level=text(r,27,-20,120,"","muted")
+        r.state=text(r,SIDE-110,-13,88,"","muted",nil,"RIGHT")
+        r:SetScript("OnClick",function() key,problem=r.mage.key,nil;S.refresh() end)
+        rows[i]=r
+    end
+
+    -- The chat with the picked one
+    local wide=612
+    local card=panel(p,338,-106,wide,TALL)
+    local body=CreateFrame("Frame",nil,card)
+    body:SetPoint("TOPLEFT",0,0);body:SetSize(wide,TALL)
+    local nobody=ui.empty(card,40,-160,wide-80)
+    local name=text(body,14,-10,wide-28,"","text","M")
+    local place=text(body,14,-28,wide-28,"","muted")
+    ui.rect(body,1,-47,wide-2,1,"line")
+    local talk=conversation(body,1,-49,wide-6,230,BUBBLE,function(e) S.retry(S.mageChat(mage),e) end)
+    ui.rect(body,1,-281,wide-2,1,"line")
+    local function write(message)
+        local ok,why=S.writeMage(mage,message)
+        problem=not ok and why or nil
+        if ok then talk.toEnd() end
+        S.refresh()
+        return ok
+    end
+    text(body,14,-299,96,"I want to go to","muted")
+    local choices={}
+    for i,c in ipairs(cities) do choices[i]={c[1],102} end
+    local goal=ui.segments(body,114,-292,choices,function(i) S.portal.city=i;S.refresh() end,26)
+    local ask=button(body,wide-14-154,-292,154,"Ask for an invite",function()
+        -- One click, one whisper.
+        if not S.mageChat(mage).pendingAt then write(S.portalText(cities[S.portal.city][1])) end
+    end,"primary",26)
+    local preview=text(body,14,-328,wide-28,"","muted")
+    local reply=ui.edit(body,14,-350,wide-28,function(self)
+        local message=self:GetText():match("^%s*(.-)%s*$")
+        if message~="" and write(message) then self:SetText("") end
+    end)
+    reply:SetMaxBytes(256)
+    local empty=text(reply,8,-7,wide-50,"","faint")
+    reply:SetScript("OnTextChanged",function(self) empty:SetShown(self:GetText()=="") end)
+    local say=text(body,14,-384,wide-28,"","bad")
+
+    return function()
+        local state,g=S.portal,S.mages
+        local _,channel=S.tradeChannel()
+        where:SetText(channel and "Posts once in "..channel.."." or color("warn","There is no Trade chat here. Go to a city first."))
+        posted:SetText(refused and color("bad",refused)
+            or state.due and color("good","Asked for "..state.posted..".").."  Waiting "..math.max(1,math.ceil(state.due-GetTime())).."s for an answer."
+            or state.posted and color("muted","Asked for "..state.posted.." at "..S.clock(state.at)..".") or "")
+        for _,b in ipairs(posts) do b:SetEnabled(channel~=nil and not state.due) end
+
+        local list,here,picked=g.list,0,nil
+        for _,m in ipairs(list) do
+            if m.key==key then picked=m end
+            if not m.left then here=here+1 end
+        end
+        picked=picked or list[1]
+        -- Half a message for one mage must not go to the next.
+        if mage and (not picked or picked.key~=mage.key) then reply:SetText("");reply:ClearFocus() end
+        mage,key=picked,picked and picked.key
+        title:SetText(g.zone and "Mages in "..g.zone or "Mages in your area")
+        about:SetText(g.busy and "Searching..." or g.problem and color("warn",g.problem)
+            or g.at and here.." online  •  "..(S.now()-g.at<60 and "just now" or math.floor((S.now()-g.at)/60).."m ago") or "Level 40 to 60")
+        local wait=S.whoWait()
+        again:SetText(wait>0 and not g.busy and "Wait "..wait.."s" or g.at and "Refresh" or "Find mages");again:SetEnabled(wait==0 and not g.busy)
+        body:SetShown(picked~=nil);area:SetShown(picked~=nil)
+        offset=math.max(0,math.min(#list-FITS,offset))
+        bar.set(offset,FITS,#list)
+        for i,r in ipairs(rows) do
+            local m=list[i+offset]
+            r:SetShown(m~=nil);r.mage=m
+            if m then
+                local c=S.mageChat(m)
+                local last,o=c.msgs[#c.msgs],c.outbox and c.outbox[#c.outbox]
+                r.bg:SetShown(m==picked);r.mark:SetShown(m==picked)
+                r.light.set(S.online(c)~=false and not m.left)
+                r.name:SetText(S.shortName(m.name));r.level:SetText("Level "..m.level)
+                r.state:SetText(o and (o.failed and color("bad","Not sent") or "Sending") or S.askedPortal(c) and last and (last.me and "Asked" or color("good","Replied")) or m.left and "Left" or "")
+            end
+        end
+        if not picked then
+            if g.busy then none.set("Looking for mages...")
+            elseif g.at and not g.problem then none.set("No mages here right now","Nobody from level 40 to 60. Try again later or in a big city.")
+            else none.set("No list yet","Click Find mages to see who is here.") end
+            nobody.set("Nobody picked","The chat with the mage you pick appears here.")
+            return
+        end
+        none.set();nobody.set()
+        local t,who=S.mageChat(picked),S.shortName(picked.name)
+        -- You are reading it here.
+        t.unread=nil
+        name:SetText(who)
+        place:SetText("Level "..picked.level.." mage  •  "..(picked.left and "No longer here" or picked.area or ""))
+        talk.update(t)
+        goal.set(state.city)
+        ask:SetEnabled(not t.pendingAt)
+        preview:SetText("Whispers: "..S.portalText(cities[state.city][1]))
+        empty:SetText("Message "..who);empty:SetShown(reply:GetText()=="")
+        say:SetText(problem or "")
+    end
+end
+-- Both parts of the Chats page, S.chatsView says which one is open.
+S.chatsView="Chats"
+function S.buildChats(p)
+    local parts={}
+    for view,make in pairs({Chats=S.buildMessenger,["Find Portal"]=S.buildPortals}) do
+        local f=CreateFrame("Frame",nil,p)
+        f:SetPoint("TOPLEFT",0,0);f:SetSize(ui.W,ui.PAGE);f:Hide()
+        parts[view]={frame=f,draw=make(f)}
+    end
+    return function()
+        for view,part in pairs(parts) do part.frame:SetShown(view==S.chatsView) end
+        parts[S.chatsView].draw()
+    end
+end
+-- Asks whether to look for mages. The search needs a click, so it cannot start by itself.
+local question
+function S.drawPortalQuestion()
+    if not S.portal.asking then if question then question:Hide() end return end
+    if not question then
+        question=panel(UIParent,0,0,360,124,"panel","accent",true)
+        question:ClearAllPoints();question:SetPoint("CENTER",0,0)
+        question:SetFrameStrata("DIALOG");question:SetToplevel(true);question:EnableMouse(true)
+        text(question,16,-18,328,"10 seconds have passed","head","M","CENTER")
+        text(question,16,-44,328,"Would you like to find mages in the area?","text",nil,"CENTER")
+        question.yes=button(question,16,-76,160,"",function()
+            S.portal.asking=nil
+            S.open();S.show("Chats","Find Portal");S.findMages()
+        end,"primary",30)
+        button(question,184,-76,160,"No",function() S.portal.asking=nil;S.refresh() end,"normal",30)
+    end
+    question:SetScale(S.scale()/100)
+    local wait=S.whoWait()
+    question.yes:SetText(wait>0 and "Yes, in "..wait.."s" or "Yes, find mages");question.yes:SetEnabled(wait==0)
+    question:Show()
+end
+-- WoW has no single event for everything that can change in a trade, and waiting times change by themselves.
 local lastTrade=0
-S.onTick(function(now) if box and box:IsShown() and now-lastTrade>.5 then lastTrade=now;S.refresh() end end)
+S.onTick(function(now) if (box and box:IsShown() or question and question:IsShown() or S.portal.due) and now-lastTrade>.5 then lastTrade=now;S.refresh() end end)
