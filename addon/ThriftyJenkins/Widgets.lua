@@ -519,20 +519,20 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
         c=S.theme[cards.mark(e)]
         r.mark:ClearAllPoints();r.mark:SetPoint("TOPLEFT",0,-gap);r.mark:SetSize(4,tall-gap);r.mark:SetColorTexture(c[1],c[2],c[3],1);r.mark:Show()
         -- From the middle of the icon above to the name.
-        local x,mid=4+columns[1][2]+8,math.floor(tall/2)
+        local under,mid=4+columns[1][2]+8,math.floor(tall/2)
         r.stem:SetShown(sub);r.branch:SetShown(sub)
-        r.stem:ClearAllPoints();r.stem:SetPoint("TOPLEFT",x,0);r.stem:SetHeight(after and cards.sub(after) and tall or mid)
-        r.branch:ClearAllPoints();r.branch:SetPoint("TOPLEFT",x,-mid)
+        r.stem:ClearAllPoints();r.stem:SetPoint("TOPLEFT",under,0);r.stem:SetHeight(after and cards.sub(after) and tall or mid)
+        r.branch:ClearAllPoints();r.branch:SetPoint("TOPLEFT",under,-mid)
         -- The middle of a card is lower than that of its row, because of the gap.
         local top,cx=-math.floor((tall-11)/2)-(sub and 0 or 2),4
-        for j,c in ipairs(columns) do
-            local pad,name=c.icon and 21 or c.indent or 0,c.icon
+        for j,column in ipairs(columns) do
+            local pad,name=column.icon and 21 or column.indent or 0,column.icon
             if name then
                 pad=pad+(sub and 8 or 0)
-                r.cells[j]:SetFontObject((select(2,S.font("text",sub and "S" or "M"))));r.cells[j]:SetWidth(c[2]-8-pad)
+                r.cells[j]:SetFontObject((select(2,S.font("text",sub and "S" or "M"))));r.cells[j]:SetWidth(column[2]-8-pad)
             end
             r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,top+(name and not sub and 1 or 0))
-            cx=cx+c[2]
+            cx=cx+column[2]
         end
     end
     -- Sorts a copy, because the original order decides who is whispered and what is listed first.
