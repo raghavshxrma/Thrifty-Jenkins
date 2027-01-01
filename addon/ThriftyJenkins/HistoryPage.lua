@@ -21,6 +21,12 @@ local function note(e)
     local state=e.lot.gone and "not in stock" or left==0 and "sold" or left<e.qty and left.." left" or "in stock"
     return (e.from and S.shortName(e.from)..", " or "")..state
 end
+-- For lists of entries
+local function itemKey(e) return (e.id and S.itemName(e.id,e.name) or e.name):lower() end
+local function itemText(e) return e.id and S.colorName(e.id,e.name) or e.name end
+local function item(e) return e.id,e.name end
+local function profitText(e) local gain=S.gain(e);return gain and profit(gain) or "--" end
+local function heldText(e) return e.bought and span(math.max(0,e.at-e.bought)) or "--" end
 
 -- Which part of the page is open, "History" or "Ledger", like the menu of the tab names it.
 S.historyView="History"
@@ -77,6 +83,8 @@ local function buildOverview(p)
     local plot=panel(p,10,MID,LEFT,TALL)
     local X,WIDE,TOP,HIGH=56,548,-60,116 -- the area of the bars
     local days=14
+    local opened -- the day whose flips are listed below the graph
+    local function key(d) return date("%Y%m%d",d.at) end
     text(plot,12,-12,200,"Profit per day","text","M")
     local about=text(plot,12,-31,340,"","muted")
     local ranges=U.segments(plot,LEFT-12-178,-10,RANGES,function(i) days=RANGES[i][3];S.refresh() end,20)
@@ -88,14 +96,16 @@ local function buildOverview(p)
     local zero=plot:CreateTexture(nil,"ARTWORK",nil,1);S.skin(zero,"muted",.7)
     local bars={}
     for i=1,S.DAYS do
-        local f=CreateFrame("Frame",nil,plot)
-        f:EnableMouse(true)
+        local f=CreateFrame("Button",nil,plot)
         local hi=f:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.06)
+        local pick=f:CreateTexture(nil,"BACKGROUND");pick:SetAllPoints();S.skin(pick,"accent",.16)
+        f:SetScript("OnClick",function() local day=key(h.days[i]);opened=opened~=day and day or nil;S.refresh() end)
         U.hint(f,function() return date("%A, %b %d",h.days[i].at) end,function()
             local d=h.days[i]
-            return {"Profit "..(d.profit>0 and "+" or "")..S.money(d.profit),count(d.sold,"flip").." sold"}
+            return {"Profit "..(d.profit>0 and "+" or "")..S.money(d.profit),count(d.sold,"flip").." sold",
+                opened==key(d) and "Click to close the list." or d.sold>0 and "Click to see what you sold." or nil}
         end)
-        bars[i]={area=f,bar=plot:CreateTexture(nil,"ARTWORK"),label=text(plot,0,0,60,"","muted",nil,"CENTER")}
+        bars[i]={area=f,pick=pick,bar=plot:CreateTexture(nil,"ARTWORK"),label=text(plot,0,0,60,"","muted",nil,"CENTER")}
     end
     local function chart()
         local first=S.DAYS-days+1
@@ -125,7 +135,7 @@ local function buildOverview(p)
         for i,b in ipairs(bars) do
             local d,on=h.days[i],i>=first
             local x=X+(i-first)*wide
-            b.area:SetShown(on);b.bar:SetShown(on and d.profit~=0)
+            b.area:SetShown(on);b.bar:SetShown(on and d.profit~=0);b.pick:SetShown(opened==key(d))
             -- With many days only every fifth has a name, counted back from today.
             b.label:SetShown(on and (days<=14 or (S.DAYS-i)%5==0))
             if on then
@@ -189,6 +199,35 @@ local function buildOverview(p)
         recent[i]=r
     end
 
+    -- In their place: the flips of the day you clicked in the graph.
+    local WHOLE=LEFT+GAP+SIDE
+    local daily=panel(p,10,LOW,WHOLE,204)
+    local dayName=text(daily,12,-12,200,"","text","M")
+    local daySum=text(daily,212,-14,WHOLE-212-80,"","muted")
+    button(daily,WHOLE-68,-7,62,"Close",function() opened=nil;S.refresh() end,"ghost",22)
+    local flips=U.list(daily,0,-38,166,{{"Item",270,itemKey,icon=true},{"Qty",50,function(e) return e.qty end,right=true},
+        {"Paid",120,function(e) return e.cost end,"What you bought it for, all copies of the row together.",right=true},
+        {"Received",120,function(e) return e.net end,"What you got, after the cut and without your deposit.",right=true},
+        {"Profit",120,function(e) return S.gain(e) end,right=true},
+        {"Held",90,function(e) return e.at-e.bought end,"Time from purchase to sale.",right=true},{"Sold at",156,function(e) return e.at end,indent=16}},
+        function(e) return itemText(e),tostring(e.qty),S.money(e.cost),S.money(e.net),profitText(e),heldText(e),S.clock(e.at) end,
+        function() end,item)
+    local noFlips=U.para(flips.card,12,-36,WHOLE-24,30,"No flips sold on this day.","muted")
+    local listed -- the day in the list
+    local function drawDay()
+        local d
+        for i=S.DAYS-days+1,S.DAYS do if opened==key(h.days[i]) then d=h.days[i] end end
+        -- It can be out of the graph now.
+        if not d then opened=nil end
+        daily:SetShown(d~=nil);items:SetShown(not d);sold:SetShown(not d)
+        if not d then return end
+        if listed~=opened then listed,flips.offset=opened,0 end
+        dayName:SetText(date("%A, %b %d",d.at))
+        daySum:SetText("Profit "..profit(d.profit).."  •  "..count(d.sold,"flip").." sold"..(d.lost>0 and "  •  "..color("bad","-"..S.money(d.lost)).." in lost deposits" or ""))
+        flips.update(d.flips)
+        noFlips:SetShown(#d.flips==0)
+    end
+
     return function()
         h=S.history(all)
         local today=h.days[S.DAYS]
@@ -197,6 +236,7 @@ local function buildOverview(p)
         card(3,profit(h.profit),count(h.sold,"flip").." sold")
         card(4,percent(h.profit,h.paid),"on "..S.money(h.paid).." spent")
         card(5,percent(h.wins,h.sold),h.wins.." of "..h.sold.." made a profit")
+        drawDay()
         chart()
         local top=h.items[1]
         if top and (top.gain or 0)<=0 then top=nil end
@@ -255,11 +295,6 @@ local function buildLedger(p)
         local l=U.list(p,10,-42,U.PAGE-52,columns,...)
         return l,U.empty(l.card,170,-170,600)
     end
-    local function itemKey(e) return (e.id and S.itemName(e.id,e.name) or e.name):lower() end
-    local function itemText(e) return e.id and S.colorName(e.id,e.name) or e.name end
-    local function item(e) return e.id,e.name end
-    local function profitText(e) local gain=S.gain(e);return gain and profit(gain) or "--" end
-    local function heldText(e) return e.bought and span(math.max(0,e.at-e.bought)) or "--" end
     local function lostText(n) return n and n>0 and color("bad","-"..S.money(n)) or "--" end
     local function single(what,whatText,tip)
         return {{"Item",itemKey},{"Qty",function(e) return e.qty end},{"Paid",function(e) return e.cost end},

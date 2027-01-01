@@ -263,10 +263,10 @@ function S.history(all)
     local noon=date("*t",now)
     noon.hour,noon.min,noon.sec,noon.isdst=12,0,0,nil
     noon=time(noon)
-    local calendar={}
+    local calendar,dayOf={},{}
     for i=1,S.DAYS do
         local at=noon-(S.DAYS-i)*DAY
-        h.days[i]={at=at,profit=0,sold=0}
+        h.days[i]={at=at,profit=0,sold=0,lost=0,flips={}}
         calendar[date("%Y%m%d",at)]=i
     end
     for who,log in pairs(S.db.log) do
@@ -282,6 +282,7 @@ function S.history(all)
                     if day then
                         local d=h.days[day]
                         d.profit,d.sold=d.profit+gain,d.sold+n
+                        if e.kind=="sold" then dayOf[e]=d else d.lost=d.lost+e.loss end
                         if day>S.DAYS-7 then h.week,h.weekSold=h.week+gain,h.weekSold+n end
                     end
                     if e.kind=="sold" then
@@ -304,7 +305,12 @@ function S.history(all)
     end
     for i,e in ipairs(h.rows) do h.rows[i]={e=e,i=i} end
     table.sort(h.rows,function(a,b) if a.e.at~=b.e.at then return a.e.at>b.e.at end return a.i<b.i end)
-    for i,r in ipairs(h.rows) do h.rows[i]=r.e end
+    for i,r in ipairs(h.rows) do
+        h.rows[i]=r.e
+        -- The flips behind the profit of a day, newest first.
+        local d=dayOf[r.e]
+        if d then d.flips[#d.flips+1]=r.e end
+    end
     cache=h
     return h
 end

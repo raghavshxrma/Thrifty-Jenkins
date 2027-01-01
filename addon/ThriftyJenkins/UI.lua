@@ -407,11 +407,17 @@ local function buildUndercuts(p)
                 return "",name,tostring(e.qty),"",S.money(e.price),e.same and color("warn","Same price") or color("bad",S.money(e.group.price-e.price)),
                     e.seller and S.db.flippers[S.playerKey(e.seller)] and color("muted","Known flipper") or ""
             end
-            return "",S.colorName(e.id,e.name),tostring(e.qty),color("head",S.money(e.price)),e.lowest and S.money(e.lowest) or "--",
+            return "",S.tint(S.colorName(e.id,e.name),"raised"),tostring(e.qty),color("head",S.money(e.price)),e.lowest and S.money(e.lowest) or "--",
                 e.sellers>0 and color("bad",S.money(e.price-e.lowest)) or "--",status(e)
         end,
         function(e) if not e.group and e.rivals[1] then open[e.key]=not open[e.key] or nil end end,
-        function(e) if not e.group then return e.id,e.name end end)
+        function(e) if not e.group then return e.id,e.name end end,nil,nil,{
+            sub=function(e) return e.group~=nil end,
+            -- Red while undercut, orange at the same price, green when you are the cheapest.
+            mark=function(e)
+                local g=e.group or e
+                return g.sellers>0 and "bad" or g.ties>0 and "warn" or g.seen and g.seen.rows and "good" or "faint"
+            end})
     local none=U.empty(list.card,170,-150,600)
     return function()
         local rows={}
@@ -420,7 +426,7 @@ local function buildUndercuts(p)
             rows[#rows+1]=g
             for _,r in ipairs(open[g.key] and g.rivals or {}) do r.group=g;rows[#rows+1]=r end
         end
-        list.update(rows,function(e) return not e.group and open[e.key] and e.rivals[1]~=nil end)
+        list.update(rows)
         local u=S.under
         local done,total=S.underProgress()
         local ago=u.last and S.now()-u.last

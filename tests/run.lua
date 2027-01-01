@@ -25,7 +25,7 @@ end
 -- Geometry and colors are kept so the page can be drawn. Text size is approximate.
 local function strip(t) return (tostring(t):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("|H.-|h(.-)|h","%1")) end
 known.SetPoint=function(s,...) s.point={...} end
-known.ClearAllPoints=function(s) s.point=nil end
+known.ClearAllPoints=function(s) s.point,s.all=nil end
 known.SetAllPoints=function(s) s.all=true end
 known.SetSize=function(s,w,h) s.w,s.h=w,h end
 known.SetWidth=function(s,w) s.w=w end
@@ -1405,6 +1405,11 @@ do
     check("closed at first",row("Bob")==nil and row(names[100]).fold:IsShown() and not row(names[102]).fold:IsShown())
     row(names[100]).script.OnClick(row(names[100]));step(.2)
     check("a click opens the sellers",cell("Bob",5)=="95g" and cell("Bob",6)=="5g" and cell("Bob",3)=="2" and cell("Cheap",7)=="Known flipper" and row("WoW does not show this seller")~=nil and row("Rich")==nil)
+    do -- Each item is a card, with its sellers hanging below it.
+        local function looks(what,role) local c,m=S.theme[role],row(what).mark.fill;return m[1]==c[1] and m[2]==c[2] and m[3]==c[3] end
+        check("the bar tells the status",looks(names[100],"bad") and looks("Bob","bad") and looks(names[101],"warn") and looks(names[102],"good"))
+        check("sellers hang below their item",row("Bob").stem:IsShown() and not row(names[100]).stem:IsShown() and row("Cheap").stem.h>row("Bob").stem.h and row("Bob").cells[2].font~=row(names[100]).cells[2].font)
+    end
     check("sellers have no icon",not row("Bob").icon:IsShown() and row(names[100]).icon:IsShown())
     row(names[101]).script.OnClick(row(names[101]));step(.2);check("so do those at your price",cell("Twin",5)=="40g" and cell("Twin",6)=="Same price" and cell(names[101],6)=="--" and row("MyAlt")==nil,cell("Twin",6));row(names[101]).script.OnClick(row(names[101]))
     do -- Undercut and matched at once.
@@ -1417,7 +1422,10 @@ do
         row(names[102]).script.OnClick(row(names[102]));books[102]=was;click("Scan now");run();for i=#sent,6,-1 do sent[i]=nil end;step(.2)
     end
     row(names[205]).script.OnClick(row(names[205]));step(.2);check("several can be open",row("Bob")~=nil and row("2 sellers")~=nil)
-    if SHOT then drawPage(SHOT("undercuts")) end
+    if SHOT then
+        drawPage(SHOT("undercuts"));S.setLook("density","roomy");S.setLook("theme","parchment");step(.2);drawPage(SHOT("undercuts-parchment"))
+        S.setLook("density","cozy");S.setLook("theme","ledger");step(.2)
+    end
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end;GameTooltip:Hide()
     row("Bob").script.OnClick(row("Bob"));row(names[102]).script.OnClick(row(names[102]));step(.2);check("other rows do nothing",row("Rich")==nil and row("Slow")==nil and row("Bob")~=nil)
     row(names[100]).script.OnClick(row(names[100]));step(.2);check("a second click closes it",row("Bob")==nil and row("2 sellers")~=nil)
@@ -1538,10 +1546,32 @@ do
     local function tab(name,last) local got;for _,f in ipairs(frames) do if f.kind=="Button" and f.text==name and f:IsVisible() then if not last then return f end;got=f end end return got end
     local function press(b) b.script.OnClick(b);step(.2) end
     check("history draws",visible("Total profit")~=nil and visible("Profit per day")~=nil and visible("Highlights")~=nil and visible("Top items")~=nil and visible("Farmed Cloth")~=nil and visible("No purchase recorded")==nil)
-    local function bars() local n=0;for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.kind=="Frame" and f.h==146 then n=n+1 end end return n end
+    local function bars() local n=0;for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter and f.kind=="Button" and f.h==146 then n=n+1 end end return n end
     check("two weeks at first",bars()==14,bars());press(tab("30 days"));check("a month",bars()==30,bars());press(tab("7 days"));check("a week",bars()==7 and visible("Today")~=nil,bars())
     for _,f in ipairs(frames) do if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f) end end;press(tab("14 days"))
     check("best item and flip",visible("Best flip")~=nil and visible("Best item")~=nil)
+    -- A click on a day lists its flips.
+    do
+        local function day(ago) local all={};for _,f in ipairs(frames) do if f:IsVisible() and f.kind=="Button" and f.h==146 then all[#all+1]=f end end return all[#all-ago] end
+        local function rows() local n,sum=0,0;for _,f in ipairs(frames) do if f:IsVisible() and f.entry and f.entry.kind then n,sum=n+1,sum+(S.gain(f.entry) or 1e9) end end return n,sum end
+        local log=S.db.log[S.me]
+        table.insert(log,{kind="sold",id=101,name=names[101],qty=2,net=500000,cut=1,cost=300000,at=S.now()-2*DAY,bought=S.now()-3*DAY})
+        S.historyChanged();step(.2)
+        local d=S.history().days[S.DAYS]
+        press(day(0));local n,sum=rows()
+        check("a day lists its flips",n==#d.flips and n==3 and sum-d.lost==d.profit and visible("Top items")==nil and visible("Recent sales")==nil and visible("Sold at")~=nil,n)
+        check("without sales that are not flips",visible("Farmed Cloth")==nil and visible("in lost deposits")~=nil)
+        check("with what you paid and earned",visible(S.money(800000))~=nil and visible(S.ink("good","+"..S.money(1045000-800000)))~=nil)
+        if SHOT then drawPage(SHOT("history-day")) end
+        for _,f in ipairs(frames) do if f:IsVisible() and f.entry then f.script.OnEnter(f);f.script.OnLeave(f) end end
+        press(day(2));n,sum=rows();check("another day",n==1 and sum==200000 and visible("in lost deposits")==nil,n)
+        press(tab("7 days"));check("still open in a shorter graph",rows()==1)
+        press(tab("14 days"));press(day(2));check("a second click closes it",rows()==0 and visible("Top items")~=nil and visible("Sold at")==nil)
+        press(day(1));check("a day without flips",rows()==0 and visible("No flips sold on this day.")~=nil)
+        press(tab("Close"));check("Close",visible("Top items")~=nil and visible("No flips sold on this day.")==nil)
+        press(day(10));press(tab("7 days"));check("closes when the day leaves the graph",visible("Top items")~=nil);press(tab("14 days"));check("and stays closed",visible("Top items")~=nil)
+        table.remove(log);S.historyChanged();step(.2)
+    end
     -- The tab is a menu, like Deals.
     check("the menu is closed",tab("Ledger")==nil);press(tab("History"));check("a second click opens it",tab("Ledger")~=nil and tab("History",true)~=tab("History"))
     press(tab("Ledger"));check("Ledger opens and names the tab",S.historyView=="Ledger" and tab("Ledger")~=nil and tab("History")==nil and visible("Profit per day")==nil and visible("No purchase recorded")~=nil)

@@ -411,7 +411,10 @@ end
 -- its title for every row. open(entry) false hides the box of a row that cannot be checked.
 local HEAD=24
 -- fade(entry) can return how many of the first columns to fade, with the icon.
-local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
+-- cards={sub(entry),mark(entry)} draws every entry as a card with a larger name, and those where sub is true as smaller rows that
+-- hang below it. mark returns the role of the bar at the left, which joins a card with its rows. Needs fold and icon as the first columns.
+local GAP=5 -- above each card
+local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
     local l={rows={},offset=0,data={},view={},heads={},count=0}
     local width=0
     for _,c in ipairs(columns) do width=width+c[2] end
@@ -447,7 +450,8 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
         r:Hide() -- until it has an entry
         r.bg=r:CreateTexture(nil,"BACKGROUND");r.bg:SetAllPoints()
         r.mark=r:CreateTexture(nil,"BORDER");r.mark:SetPoint("TOPLEFT",0,0);S.skin(r.mark,"accent",1)
-        local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints();S.skin(hi,"text",.07)
+        local hi=r:CreateTexture(nil,"HIGHLIGHT");hi:SetAllPoints(r.bg);S.skin(hi,"text",.07)
+        if cards then r.stem,r.branch=rect(r,0,0,1,1,"muted",nil,.6),rect(r,0,0,13,1,"muted",nil,.6) end
         r.cells={}
         for j,c in ipairs(columns) do r.cells[j]=text(r,0,0,c[2]-8-(c.icon and 21 or c.indent or 0),"",nil,nil,c.right and "RIGHT" or "LEFT") end
         r:SetScript("OnClick",function() if r.entry then click(r.entry);S.refresh() end end)
@@ -480,20 +484,21 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
     end
     -- Fits the rows to the row height chosen in Settings.
     local laid
+    local function height() return S.rowHeight()+(cards and GAP or 0) end
     local function layout()
-        local tall=S.rowHeight()
+        local tall=height()
         if laid==tall then return end
         l.count=math.floor((h-HEAD-2)/tall)
         for i=1,math.max(l.count,#l.rows) do
             local r=l.rows[i] or row(i)
-            r:ClearAllPoints();r:SetPoint("TOPLEFT",0,-(i-1)*tall);r:SetSize(width,tall-1)
+            r:ClearAllPoints();r:SetPoint("TOPLEFT",0,-(i-1)*tall);r:SetSize(width,cards and tall or tall-1)
             r.mark:SetSize(3,tall-1)
             local cx,mid=4,-math.floor((tall-11)/2)
             for j,c in ipairs(columns) do
                 local pad=c.icon and 21 or c.indent or 0
-                if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)) end
+                if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)-(cards and 2 or 0)) end
                 if c.star then r.star:ClearAllPoints();r.star:SetPoint("TOPLEFT",cx-3,-math.floor((tall-21)/2)) end
-                if c.fold then r.fold:ClearAllPoints();r.fold:SetPoint("TOPLEFT",cx+3,-math.floor((tall-11)/2)) end
+                if c.fold then r.fold:ClearAllPoints();r.fold:SetPoint("TOPLEFT",cx+3,-math.floor((tall-11)/2)-(cards and 2 or 0)) end
                 if c.tick then r.tick:ClearAllPoints();r.tick:SetPoint("TOPLEFT",cx-4,-math.floor((tall-15)/2)) end
                 r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
                 cx=cx+c[2]
@@ -503,6 +508,32 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
         end
         -- Last, so that an error above is tried again at the next update instead of leaving the list empty.
         laid=tall
+    end
+    -- after is the entry below this one.
+    local function dress(r,e,after)
+        local tall,sub=height(),cards.sub(e)
+        local gap=sub and 0 or GAP
+        local c=S.theme[sub and "input" or "raised"]
+        r.bg:ClearAllPoints();r.bg:SetPoint("TOPLEFT",0,-gap);r.bg:SetSize(width,tall-gap)
+        r.bg:SetColorTexture(c[1],c[2],c[3],sub and .7 or 1)
+        c=S.theme[cards.mark(e)]
+        r.mark:ClearAllPoints();r.mark:SetPoint("TOPLEFT",0,-gap);r.mark:SetSize(4,tall-gap);r.mark:SetColorTexture(c[1],c[2],c[3],1);r.mark:Show()
+        -- From the middle of the icon above to the name.
+        local x,mid=4+columns[1][2]+8,math.floor(tall/2)
+        r.stem:SetShown(sub);r.branch:SetShown(sub)
+        r.stem:ClearAllPoints();r.stem:SetPoint("TOPLEFT",x,0);r.stem:SetHeight(after and cards.sub(after) and tall or mid)
+        r.branch:ClearAllPoints();r.branch:SetPoint("TOPLEFT",x,-mid)
+        -- The middle of a card is lower than that of its row, because of the gap.
+        local top,cx=-math.floor((tall-11)/2)-(sub and 0 or 2),4
+        for j,c in ipairs(columns) do
+            local pad,name=c.icon and 21 or c.indent or 0,c.icon
+            if name then
+                pad=pad+(sub and 8 or 0)
+                r.cells[j]:SetFontObject((select(2,S.font("text",sub and "S" or "M"))));r.cells[j]:SetWidth(c[2]-8-pad)
+            end
+            r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,top+(name and not sub and 1 or 0))
+            cx=cx+c[2]
+        end
     end
     -- Sorts a copy, because the original order decides who is whispered and what is listed first.
     local function arrange()
@@ -576,6 +607,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade)
                     local open=r.folded(e)
                     r.fold:SetShown(open~=nil);r.fold.set(open and "up" or "down",open and "head" or "muted")
                 end
+                if cards then dress(r,e,l.view[i+l.offset+1]) end
                 for j,v in ipairs({fill(e)}) do r.cells[j]:SetText(v) end
                 if fade then
                     local faded=fade(e) or 0
