@@ -1562,7 +1562,14 @@ do
         check("a day lists its flips",n==#d.flips and n==3 and sum-d.lost==d.profit and visible("Top items")==nil and visible("Recent sales")==nil and visible("Sold at")~=nil,n)
         check("without sales that are not flips",visible("Farmed Cloth")==nil and visible("in lost deposits")~=nil)
         check("with what you paid and earned",visible(S.money(800000))~=nil and visible(S.ink("good","+"..S.money(1045000-800000)))~=nil)
-        if SHOT then drawPage(SHOT("history-day")) end
+        check("sold by the auction house",visible("Sold via")~=nil and visible("Auction house")~=nil and visible("Buyer")==nil)
+        do
+            local e=d.flips[1];e.trade,e.to=true,"Bartholomew Seymour";S.refresh();step(.2)
+            check("or to a buyer",visible("Buyer: Bartholomew Seymour")~=nil and visible("Auction house")~=nil)
+            if SHOT then drawPage(SHOT("history-day")) end
+            e.to=nil;S.refresh();step(.2);check("whose name may be unknown",visible("Buyer")~=nil and visible("Buyer:")==nil)
+            e.trade=nil;S.refresh();step(.2)
+        end
         for _,f in ipairs(frames) do if f:IsVisible() and f.entry then f.script.OnEnter(f);f.script.OnLeave(f) end end
         press(day(2));n,sum=rows();check("another day",n==1 and sum==200000 and visible("in lost deposits")==nil,n)
         press(tab("7 days"));check("still open in a shorter graph",rows()==1)

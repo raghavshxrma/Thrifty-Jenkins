@@ -21,6 +21,11 @@ local function note(e)
     local state=e.lot.gone and "not in stock" or left==0 and "sold" or left<e.qty and left.." left" or "in stock"
     return (e.from and S.shortName(e.from)..", " or "")..state
 end
+-- How a sale was made: by the auction house, or straight to a player in a trade.
+local function viaText(e)
+    if not e.trade then return "Auction house" end
+    return e.to and "Buyer: "..S.shortName(e.to) or "Buyer"
+end
 -- For lists of entries
 local function itemKey(e) return (e.id and S.itemName(e.id,e.name) or e.name):lower() end
 local function itemText(e) return e.id and S.colorName(e.id,e.name) or e.name end
@@ -205,12 +210,13 @@ local function buildOverview(p)
     local dayName=text(daily,12,-12,200,"","text","M")
     local daySum=text(daily,212,-14,WHOLE-212-80,"","muted")
     button(daily,WHOLE-68,-7,62,"Close",function() opened=nil;S.refresh() end,"ghost",22)
-    local flips=U.list(daily,0,-38,166,{{"Item",270,itemKey,icon=true},{"Qty",50,function(e) return e.qty end,right=true},
-        {"Paid",120,function(e) return e.cost end,"What you bought it for, all copies of the row together.",right=true},
-        {"Received",120,function(e) return e.net end,"What you got, after the cut and without your deposit.",right=true},
-        {"Profit",120,function(e) return S.gain(e) end,right=true},
-        {"Held",90,function(e) return e.at-e.bought end,"Time from purchase to sale.",right=true},{"Sold at",156,function(e) return e.at end,indent=16}},
-        function(e) return itemText(e),tostring(e.qty),S.money(e.cost),S.money(e.net),profitText(e),heldText(e),S.clock(e.at) end,
+    local flips=U.list(daily,0,-38,166,{{"Item",236,itemKey,icon=true},
+        {"Sold via",170,viaText,"Auction house, or the player you traded it to.",indent=8},{"Qty",40,function(e) return e.qty end,right=true},
+        {"Paid",95,function(e) return e.cost end,"What you bought it for, all copies of the row together.",right=true},
+        {"Received",100,function(e) return e.net end,"What you got, after the cut and without your deposit.",right=true},
+        {"Profit",95,function(e) return S.gain(e) end,right=true},
+        {"Held",80,function(e) return e.at-e.bought end,"Time from purchase to sale.",right=true},{"Sold at",110,function(e) return e.at end,indent=16}},
+        function(e) return itemText(e),color(e.trade and "text" or "muted",viaText(e)),tostring(e.qty),S.money(e.cost),S.money(e.net),profitText(e),heldText(e),S.clock(e.at) end,
         function() end,item)
     local noFlips=U.para(flips.card,12,-36,WHOLE-24,30,"No flips sold on this day.","muted")
     local listed -- the day in the list
