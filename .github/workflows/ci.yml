@@ -58,6 +58,8 @@ jobs:
           python tests/run.py --addon "$env:RUNNER_TEMP\package\addon\ThriftyJenkins"
       - name: Test updating an installed service
         run: .\tests\update.ps1 -Package dist
+      - name: Test phone alerts
+        run: python tests/alerts.py "$env:RUNNER_TEMP\package\service\ThriftyJenkinsService.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: release

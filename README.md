@@ -23,7 +23,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 | Sell | Bought items are priced against live listings, which are shown below the item. Every copy has its own row with its own price. **You paid** only counts the copies you still have. Type your own price in gold, silver and copper if you like. Click **List** once per copy. On the right is everything you have listed, with what you bought it for, your price, the profit after the cut, and the profit of all of it together. |
 | Undercuts | Every item you have listed, with your price and the lowest price of others. Open one to see who asks less than you. |
 | History | Profit today, this week and in total, return and win rate, over a graph of your profit per day for 7, 14 or 30 days. Below it are your best flip and item, the items that earn you the most, and your last sales. Click the tab again to pick the **Ledger**: every purchase, listing and sale line by line. **Sold** has only the sales, with the deposits you lost on each item before it sold. **Sales** adds them up for each item: copies sold, average profit on each, lost deposits and total profit. **All my characters** counts for both. |
-| Settings | The cogwheel at the top right. Five sections: Deal limits, Offers, Messages, Appearance and General. The version and its release date are at the bottom left. |
+| Settings | The cogwheel at the top right. Six sections: Deal limits, Offers, Messages, Appearance, General and Beta, which has [phone alerts](#phone-alerts-beta). The version and its release date are at the bottom left. |
 
 - Offers start at **First offer %** of the lowest ask and go lower until they meet your minimum profit, minimum return and budget. An item
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
@@ -165,6 +165,26 @@ To stay on the version you have, uncheck **Enable Auto-Update** in Settings, Gen
 saves it, when you log out or reload. If you play on several game accounts, unchecking it on one is enough, and it has to be checked on all of
 them to update again. `updates=off` in `config.ini` also turns updates off, whatever the addon says. `service.log` says what was installed, or why not.
 
+### Phone alerts (beta)
+
+The service can send a message to your phone when a listing sells, also while WoW is closed. It is off until you set it up in Settings, Beta:
+
+1. Install the free [ntfy](https://ntfy.sh) app on your phone and allow its notifications.
+2. Check **Send a message to my phone when a listing sells**. In the app, subscribe to the channel name shown there. Anyone who knows the name can read the
+   messages, so keep it private.
+3. Sign in at [develop.battle.net](https://develop.battle.net), create a client under API Access, and paste its ID and secret.
+4. Click **Save and reload**. The first message says how many of your listings were found, or what is wrong.
+
+Blizzard publishes all auctions about once an hour. The service looks for your auction numbers there: one that was listed and is gone before its time
+ran out was sold. So:
+
+- An alert comes up to about an hour after the sale, and only while the PC is on. After a pause it catches up, except for auctions that have run out since.
+- An auction that sells before the next list, or in its last hour, may not be reported.
+- WoW saves your listings when you log out or reload, so new ones are watched from then on.
+- While WoW is open nothing is sent, unless you check **Also while WoW is open**. An auction you cancel can then be reported as sold.
+- Only the auction houses you picked at installation are watched.
+- Item names, prices and profits pass through ntfy.sh. The channel and the key are saved in the addon's SavedVariables file, so do not share that file.
+
 ## Development
 
 `python tests/run.py <folder with lupa> [snapshot.lua]` runs the addon against a fake WoW client.
@@ -172,7 +192,8 @@ Add `--shots <folder>` to write the layout of every page; `tests/draw.ps1` turns
 Add `--addon <folder>` to test another copy of the addon.
 `luacheck addon` finds misspelled names. A new WoW function has to be added to `.luacheckrc`.
 `service/Package.ps1 -Output dist -Version 2026.1226.5` makes the files of a release, and `tests/update.ps1 -Package dist` updates an old installation with them
-in a temporary folder. Both need Windows, but no administrator rights.
+in a temporary folder. `python tests/alerts.py <ThriftyJenkinsService.exe>` tests phone alerts against a small copy of Blizzard's auction list and of ntfy.
+All three need Windows, but no administrator rights.
 
 GitHub Actions runs all of this for every pull request and push to `main`. **Every push to `main` that passes
 the checks is released**, and every installed service picks it up. There is no version to raise: `.github/version.sh` makes it from the git history.

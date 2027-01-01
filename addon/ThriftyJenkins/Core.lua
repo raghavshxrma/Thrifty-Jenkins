@@ -161,7 +161,7 @@ S.on("ADDON_LOADED",function(name)
     local db=ThriftyJenkinsDB
     db.settings=db.settings or {}
     for k,v in pairs(S.defaults) do if db.settings[k]==nil then db.settings[k]=v end end
-    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine","sales"}) do db[k]=db[k] or {} end
+    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine","sales","alerts"}) do db[k]=db[k] or {} end
     S.db,S.set=db,db.settings
     -- These three types are now one, which starts off only if all of them were off.
     local skip=db.skipKinds

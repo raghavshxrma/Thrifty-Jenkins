@@ -1910,13 +1910,13 @@ do
         S.rerank();click("Settings");step(.2)
     end
     if SHOT then
-        for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name);drawPage(SHOT("settings-"..name:gsub(" ","-"):lower())) end
+        for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General","Beta"}) do click(name);drawPage(SHOT("settings-"..name:gsub(" ","-"):lower())) end
         click("Appearance")
         for _,t in ipairs({"parchment","stormwind","daylight","contrast"}) do S.setLook("theme",t);step(.2);drawPage(SHOT("appearance-"..t)) end
         S.setLook("theme","ledger");step(.2)
     end
     -- Hovering must work on every page.
-    for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General"}) do click(name)
+    for _,name in ipairs({"Deal limits","Offers","Messages","Appearance","General","Beta"}) do click(name)
         for i=1,#frames do local f=frames[i];if f:IsVisible() and f.script.OnEnter then f.script.OnEnter(f);if f.script.OnLeave then f.script.OnLeave(f) end end end end
 end
 -- Closing the bags with the auction house
@@ -1970,6 +1970,47 @@ do
     check("place is restored",again and again.point[4]==321 and again.point[5]==456)
     again:Hide();GameTooltip:Show()
     click("Settings")
+end
+-- Phone alerts. The Windows service reads what is saved here, see tests/alerts.py.
+do
+    click("Beta")
+    local at={};for _,f in ipairs(frames) do if f.alertKey then at[f.alertKey]=f end end
+    local a=S.db.alerts
+    fire("PLAYER_LOGOUT")
+    check("alerts are off by default",visible("Off.")~=nil and not a.on and a.topic==nil and a.list==nil)
+    local function tick(k,v) at[k].checked=v;at[k].script.OnClick(at[k]);step(.2) end
+    local function enter(k,str) at[k].focus=true;at[k]:SetText(str);at[k].script.OnTextChanged(at[k],true);at[k].script.OnEnterPressed(at[k]);step(.2) end
+    tick("on",true)
+    check("turning them on makes a channel",a.on==true and a.topic:match("^jenkins%-%w+$") and #a.topic==22 and at.topic:GetText()==a.topic,a.topic)
+    check("and says what is missing",visible("Still missing: the client ID, the client secret.")~=nil)
+    local topic=a.topic
+    enter("topic","short");check("a channel anyone could guess is refused",a.topic==topic and visible("Not saved.")~=nil)
+    at.topic.script.OnEscapePressed(at.topic);step(.2)
+    click("New name");check("another channel",a.topic~=topic and #a.topic==22)
+    enter("topic"," my-own_channel ");check("your own channel",a.topic=="my-own_channel",a.topic)
+    enter("client","0123456789abcdef0123456789abcdef")
+    enter("secret","not a secret!");check("a broken secret is refused",a.secret==nil)
+    enter("secret","SecretSecretSecretSecretSecretWXYZ")
+    check("the key is saved",a.client=="0123456789abcdef0123456789abcdef" and a.secret=="SecretSecretSecretSecretSecretWXYZ" and visible("Ready.")~=nil)
+    check("and not shown",at.secret:GetText()=="Saved, ends in WXYZ" and visible("SecretSecret")==nil,at.secret:GetText())
+    at.secret.script.OnEnterPressed(at.secret);step(.2);check("Enter without a change keeps it",a.secret=="SecretSecretSecretSecretSecretWXYZ")
+    tick("open",true);check("also while WoW is open",a.open==true);tick("open",false)
+
+    local mine,lots,sales,log,me=S.db.mine,S.db.lots,S.db.sales,S.db.log,S.me
+    S.db.lots={[me]={{id=100,name="Libram of Focus",cost=1000000,qty=1,at=S.now()}}}
+    S.db.sales,S.db.log={},{}
+    S.db.mine={[me]={{id=100,name="Libram of Focus",price=2000000,qty=1,auction=3747655013,till=S.now()+600},
+            {id=101,name="Swift Boots",price=10000,qty=1,till=S.now()+600},{id=101,name="Ended",price=1,qty=1,auction=7,till=S.now()-5}},
+        other={{id=102,name="Quiet Axe",price=500,qty=20,auction=42,till=S.now()+900}}}
+    fire("PLAYER_LOGOUT")
+    table.sort(a.list)
+    check("auctions of all characters are saved",#a.list==2 and S.me==me,#a.list)
+    check("with their profit",a.list[1]==("3747655013|%d|1|2000000|900000|Libram of Focus"):format(S.now()+600),a.list[1])
+    check("or without it",a.list[2]==("42|%d|20|10000||Quiet Axe"):format(S.now()+900),a.list[2])
+    tick("on",false);fire("PLAYER_LOGOUT");check("turned off, no auctions are saved",a.list==nil and a.on==false)
+    S.db.mine,S.db.lots,S.db.sales,S.db.log=mine,lots,sales,log
+    for k in pairs(a) do a[k]=nil end
+    step(.2);click("Settings")
 end
 -- Window size
 do

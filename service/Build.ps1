@@ -14,6 +14,6 @@ $more=@();if ($Strict) {$more+='/warnaserror+'}
 try {
     [IO.File]::WriteAllText($stamp,"[assembly: System.Reflection.AssemblyVersion(""$Version.0"")]")
     & $csc /nologo /optimize+ /warn:4 $more /target:exe "/out:$Output" /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll `
-        (Join-Path $PSScriptRoot 'ThriftyJenkinsService.cs') (Join-Path $PSScriptRoot 'Updater.cs') $stamp
+        (Join-Path $PSScriptRoot 'ThriftyJenkinsService.cs') (Join-Path $PSScriptRoot 'Updater.cs') (Join-Path $PSScriptRoot 'Alerts.cs') $stamp
     if ($LASTEXITCODE -ne 0) {throw 'The service did not compile.'}
 } finally {Remove-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue}

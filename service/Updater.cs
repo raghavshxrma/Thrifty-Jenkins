@@ -208,7 +208,7 @@ namespace ThriftyJenkins
         }
 
         // WoW runs when a program from its own folder does. Other names that start with Wow are tools like WowUp.
-        static bool GameRunning(string addon)
+        internal static bool GameRunning(string addon)
         {
             string client = Path.GetFullPath(Path.Combine(addon, "..", "..", ".."));
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

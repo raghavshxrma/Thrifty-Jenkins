@@ -272,13 +272,68 @@ function S.buildSettings(p)
         end
     end
 
+    -- Unfinished features, each off until it is turned on.
+    local function beta(f)
+        local card=panel(f,X,-10,WIDE,292)
+        text(card,16,-14,500,"Phone alerts when something sells","head","M")
+        local on=U.check(card,16,-42,"Send a message to my phone when a listing sells",400,S.setAlerts)
+        on.alertKey="on"
+        boxes[#boxes+1]=function() on:SetChecked(S.db.alerts.on) end
+        local open=U.check(card,16,-69,"Also while WoW is open",400,function(v) S.db.alerts.open=v;S.refresh() end)
+        open.alertKey="open"
+        hint(open,"Also while WoW is open",function() return {"WoW tells you about sales while you play, so this is off by default.",
+            "Turned on, an auction you cancel can be reported as sold, because WoW only saves it when you log out or reload."} end)
+        boxes[#boxes+1]=function() open:SetChecked(S.db.alerts.open) end
+
+        local note
+        local function row(y,title,about,key,w,save,saved,wrong)
+            text(card,16,y,220,title,"text","M")
+            text(card,16,y-16,290,about,"muted")
+            local b=setting(card,318,y-2,w,function(str)
+                -- Enter without a change.
+                if str==saved() then return end
+                if save(str)==false then note:SetText(color("bad",wrong));return false end
+                note:SetText(color("good","Saved."))
+            end,saved,function() note:SetText("") end)
+            b.alertKey=key
+        end
+        -- Only the end of the key is shown, in case someone sees your screen.
+        local function hidden(key) return function() local v=S.db.alerts[key];return v and "Saved, ends in "..v:sub(-4) or "" end end
+        row(-104,"Channel","Subscribe to this name in the ntfy app. Keep it private.","topic",310,S.setTopic,function() return S.db.alerts.topic or "" end,
+            "A channel has 8 to 64 letters, numbers, - or _. Not saved.")
+        button(card,636,-106,102,"New name",function() S.db.alerts.topic=S.newTopic();note:SetText(color("warn","Subscribe to the new name in the ntfy app."));S.refresh() end)
+        row(-148,"Blizzard client ID","From develop.battle.net, API Access.","client",420,S.setClient,hidden("client"),"That is not a client ID. Copy all of it. Not saved.")
+        row(-192,"Blizzard client secret","From the same page. Paste it with Ctrl+V.","secret",420,S.setSecret,hidden("secret"),"That is not a client secret. Copy all of it. Not saved.")
+        note=text(card,318,-228,420,"")
+        U.rect(card,16,-244,WIDE-32,1,"line")
+        local state=text(card,16,-262,WIDE-190,"")
+        local reload=button(card,WIDE-158,-255,142,"Save and reload",function() (C_UI and C_UI.Reload or ReloadUI)() end)
+        hint(reload,"Save and reload",function() return {"WoW saves settings and listings only when you log out or reload. The service reads them within a minute."} end)
+        boxes[#boxes+1]=function()
+            local missing=S.alertsMissing()
+            state:SetText(not S.db.alerts.on and "Off." or missing and color("warn","Still missing: "..missing..".")
+                or color("good","Ready. Save and reload, and your phone gets a first message within a few minutes."))
+        end
+
+        card=panel(f,X,-312,WIDE,168)
+        text(card,16,-14,300,"How to set it up","head","M")
+        for i,line in ipairs({"1.  Install the free ntfy app on your phone and allow its notifications.",
+            "2.  Turn alerts on above. In the app, tap + and subscribe to the channel name shown there.",
+            "3.  Sign in at develop.battle.net, create a client under API Access, and paste its ID and secret above.",
+            "4.  Click Save and reload. The first message says how many of your listings were found."}) do
+            text(card,16,-40-(i-1)*19,WIDE-32,line)
+        end
+        para(card,16,-122,WIDE-32,42,"Your PC has to be on. Alerts come up to about an hour after a sale, because Blizzard updates its list that often. "
+            .."Only auction houses you picked at installation count. Messages pass through ntfy.sh, a free public service.","muted")
+    end
+
     -- Sections
     local side=panel(p,1,0,182,U.PAGE-1,"side",false)
     U.rect(side,181,0,1,U.PAGE-1,"line")
     text(side,20,-(U.PAGE-46),146,"Version "..S.version,"text")
     text(side,20,-(U.PAGE-28),146,S.released and "Released "..S.released or "Not a release","muted")
     local parts={}
-    for i,s in ipairs({{"Deal limits",dealLimits},{"Offers",offers},{"Messages",messages},{"Appearance",appearance},{"General",general}}) do
+    for i,s in ipairs({{"Deal limits",dealLimits},{"Offers",offers},{"Messages",messages},{"Appearance",appearance},{"General",general},{"Beta",beta}}) do
         local f=CreateFrame("Frame",nil,p);f:SetPoint("TOPLEFT",0,0);f:SetSize(U.W,U.PAGE);f:Hide()
         boxes={}
         s[2](f)

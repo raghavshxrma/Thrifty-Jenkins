@@ -225,7 +225,7 @@ end
 function S.listed()
     local list,pools={},{}
     local function take(from,sold,order)
-        for _,l in ipairs(from) do list[#list+1]={id=l.id,name=l.name,price=l.price,qty=l.qty,sold=sold,ready=sold and S.isDelivered(l),order=l[order],at=#list+1} end
+        for _,l in ipairs(from) do list[#list+1]={id=l.id,name=l.name,price=l.price,qty=l.qty,sold=sold,ready=sold and S.isDelivered(l),auction=l.auction,till=l.till,order=l[order],at=#list+1} end
     end
     take(S.sales(),true,"at");take(S.listings(),false,"till")
     table.sort(list,function(a,b)

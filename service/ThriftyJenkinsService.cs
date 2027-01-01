@@ -714,7 +714,9 @@ namespace ThriftyJenkins
 
         public Worker(string homeDir) { home = homeDir; }
 
-        public void Log(string text)
+        static readonly object writing = new object(); // prices and alerts share the log
+        public void Log(string text) { lock (writing) Write(text); }
+        void Write(string text)
         {
             string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text;
             if (Environment.UserInteractive) Console.WriteLine(line);
@@ -827,7 +829,7 @@ namespace ThriftyJenkins
     {
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly string home;
-        Thread thread;
+        Thread thread, watcher;
 
         public MarketService(string homeDir) { home = homeDir; ServiceName = "ThriftyJenkins"; CanShutdown = true; }
 
@@ -837,6 +839,32 @@ namespace ThriftyJenkins
             thread = new Thread(Run);
             thread.IsBackground = true;
             thread.Start();
+            // On its own, because a pass over the prices can take minutes.
+            watcher = new Thread(Watch);
+            watcher.IsBackground = true;
+            watcher.Start();
+        }
+
+        void Watch()
+        {
+            Worker w = new Worker(home);
+            string last = null;
+            Alerts a = null;
+            do
+            {
+                try
+                {
+                    if (a == null) a = new Alerts(home, w.Log);
+                    a.Check(Path.Combine(home, "config.ini"));
+                    last = null;
+                }
+                catch (Exception e)
+                {
+                    if (e.Message != last) w.Log("Alerts: " + e.Message);
+                    last = e.Message;
+                }
+            }
+            while (!stop.WaitOne(20000));
         }
 
         void Run()
@@ -869,7 +897,7 @@ namespace ThriftyJenkins
             Environment.Exit(1);
         }
 
-        protected override void OnStop() { stop.Set(); if (thread != null) thread.Join(20000); }
+        protected override void OnStop() { stop.Set(); if (thread != null) thread.Join(20000); if (watcher != null) watcher.Join(5000); }
         protected override void OnShutdown() { OnStop(); }
 
         public static int Main(string[] args)
@@ -880,6 +908,8 @@ namespace ThriftyJenkins
             {
                 if (args[i] == "--home") home = args[i + 1];
                 if (args[i] == "--releases") Updater.Base = args[i + 1];
+                if (args[i] == "--blizzard") Alerts.Blizzard = args[i + 1];
+                if (args[i] == "--push") Alerts.Push = args[i + 1];
             }
             if (Array.IndexOf(args, "--version") >= 0) { Console.WriteLine(Updater.Current); return 0; }
             if (Array.IndexOf(args, "--update") >= 0)
@@ -887,6 +917,12 @@ namespace ThriftyJenkins
                 Updater u = new Updater(new Worker(home).Log);
                 u.Check(Path.Combine(home, "config.ini"));
                 return u.Healthy ? 0 : 1;
+            }
+            if (Array.IndexOf(args, "--alerts") >= 0)
+            {
+                Alerts a = new Alerts(home, new Worker(home).Log);
+                a.Check(Path.Combine(home, "config.ini"));
+                return a.Healthy ? 0 : 1;
             }
             if (Array.IndexOf(args, "--once") >= 0)
             {

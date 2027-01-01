@@ -19,7 +19,7 @@ if (!$toc.Contains("## Version: $version")) {throw 'ThriftyJenkins.toc must have
 
 # Compress-Archive in Windows PowerShell writes backslashes, which other programs read as part of the name.
 $files=[ordered]@{}
-foreach ($f in 'Install.cmd','Uninstall.cmd','README.md','service\Install.ps1','service\Build.ps1','service\ThriftyJenkinsService.cs','service\Updater.cs') {$files[$f]=Join-Path $root $f}
+foreach ($f in 'Install.cmd','Uninstall.cmd','README.md','service\Install.ps1','service\Build.ps1','service\ThriftyJenkinsService.cs','service\Updater.cs','service\Alerts.cs') {$files[$f]=Join-Path $root $f}
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root 'addon\ThriftyJenkins') -File -Recurse) {$files[$f.FullName.Substring($root.Length+1)]=$f.FullName}
 $files['service\ThriftyJenkinsService.exe']=$exe
 if (Test-Path -LiteralPath $zip) {Remove-Item -LiteralPath $zip}
