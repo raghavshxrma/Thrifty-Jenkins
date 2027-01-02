@@ -27,6 +27,7 @@ S.defaults={
     autoOpen=true,      -- open with the auction house
     closeBags=false,    -- close the bags that open with the auction house
     underScan=true,     -- look for undercuts every minute at the auction house, while the window is open
+    autoScan=false,     -- look for new sellers of every favorite every 15 seconds, while Favorites is open at the auction house
     launcher=true,      -- small button on screen that opens and closes the window
     autoUpdate=true,    -- the Windows service installs new releases; it reads this from the SavedVariables file, see Updater.cs
     scale=100,          -- percent size of the window, reply alerts and graphs
@@ -161,7 +162,7 @@ S.on("ADDON_LOADED",function(name)
     local db=ThriftyJenkinsDB
     db.settings=db.settings or {}
     for k,v in pairs(S.defaults) do if db.settings[k]==nil then db.settings[k]=v end end
-    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine","sales","alerts"}) do db[k]=db[k] or {} end
+    for _,k in ipairs({"chats","contacts","blocked","variants","lots","log","seen","hidden","skipKinds","market","favorites","flippers","external","mine","sales","alerts","met"}) do db[k]=db[k] or {} end
     S.db,S.set=db,db.settings
     -- These three types are now one, which starts off only if all of them were off.
     local skip=db.skipKinds

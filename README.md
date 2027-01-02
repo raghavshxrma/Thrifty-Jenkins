@@ -29,7 +29,8 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
   is hidden only if that takes the offer below **Lowest offer %**. Lowering a minimum never hides a deal.
 - **Offer each** beside the sellers is what every checked one is offered. Below it are the lowest ask now, your profit if you sell at that price, and
   the most to pay so that you still meet your minimums. Type 70 in **% of lowest ask** to offer 70% of it, or empty that box for the suggested offer.
-  A chat takes **Your limit** and **Profit** from there. The list above, and what counts as a deal, use **Resells for**, a more careful estimate.
+  A chat takes **Your limit** and **Profit** from there. **Profit** in the list above, and what counts as a deal, use a more careful
+  resale price, from recent sales and the second lowest ask.
 - Hover over the **?** above the list to see how many deals it shows and how many items each kind of setting hides. Items without recent sales or
   with too much supply are not counted.
 - **Scan** above the list updates **Lowest ask** for every item in it, deals or favorites, with what the auction house shows now. It looks up 100
@@ -45,6 +46,19 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - Click the star in front of an item to add it to your favorites. Click the **Deals** tab while it is open to switch between all deals and **Favorites**, which
   shows every starred item whatever your limits. All of them can be checked, and **Whisper checked items** then ignores your limits and your gold too.
   It only skips favorites without an offer and those that would lose money. Favorites are shared by all your characters on the account.
+- A glowing yellow **!** under **New Listings** means that someone new lists the item since you last whispered its sellers. Such items are at the top of the
+  list, however it is sorted. Hover over it to see who,
+  and for how much. Click it to load the sellers with only the new ones checked, at the top, so **Whisper all** goes to just them. They have
+  **No, new seller** under **Wspr before**. It goes away when you whisper them, when their
+  listing is gone, or with a right click. Only items whose sellers you whispered before can get one. They are checked one at a time, each every 5
+  minutes, at the auction house while the window is open, and right after **Scan**. Known flippers, and sellers still on the whisper cooldown, do not count.
+- The number on the **Deals** or **Favorites** tab is how many items of that list have new sellers.
+- **Auto scan** above Favorites runs one search for all favorites every 15 seconds at the auction house while the window is open, also on
+  other tabs, as long as the first tab is on Favorites. If more of an item are
+  listed than before, it gets the **!** at once, also if you never whispered about it. Then its sellers are read, and the mark goes away again if it is
+  nobody new. In between it also reads the sellers of items it does not know yet, and of two others each time, because a sale and a new listing can
+  cancel out. Lowest asks are updated too. Hover over the checkbox to see how long the last search took. Whatever you click goes first. Like **Scan**,
+  it replaces the results of your own search in the game's auction window. It is off until you check it.
 - Click a column title to sort. Click again to reverse, and a third time for the usual order.
 - 3D low, 7D low and 7D avg use the lowest ask of each hour. Gray means the service does not know that many days yet.
 - Type in **Search items** above the list to find an item in Deals or Favorites by its name. Every word has to match, in any order. Escape or the
@@ -91,6 +105,7 @@ Later versions install themselves, see [Updates](#updates). Versions before 1.1.
 - The checkbox above the list checks or unchecks every deal, also those you have to scroll to. **Whisper checked items** then works through
   them, best deals first, using live prices. It never offers more than the list showed when you clicked, and skips items that are no longer a
   good deal. Keep the auction house open. If you stop it, the items it has not finished stay checked.
+- The checkbox above the list of sellers checks or unchecks all of them, except those who cannot be whispered now.
 - **Wspr before** in the list of sellers shows when you last whispered that seller about that item, your offer, and whether they were
   online. An offline seller did not get the whisper and can be tried again. It is remembered for 90 days, for all your characters on the account.
   **Declined** is Yes if they said no to your offer for that item and No if they did not, or never answered.

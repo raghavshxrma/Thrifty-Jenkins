@@ -197,6 +197,7 @@ end
 -- Whether the listing you whispered about is still up. A search of the auction house tells, and so does a seller who says it sold.
 -- t.gone is when it was found missing. WoW does not say why, so it can also have run out or been taken down.
 function S.noteListings(id,r)
+    S.noteSellers(id,r)
     local up={}
     -- Rows arrive cheapest first.
     for _,x in ipairs(r.rows) do if x.seller then local k=S.playerKey(x.seller);up[k]=up[k] or x.price end end

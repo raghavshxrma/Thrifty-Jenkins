@@ -25,6 +25,13 @@ local function buildDeals(p)
     end)
     local search=U.search(p,40,-8,190,"Search items",S.searchDeals)
     local scanned=text(p,240,-14,312,"","muted")
+    function S.favoritesOpen() return p:IsVisible() and S.dealsView=="Favorites" end
+    local auto=U.check(p,244,-12,"Auto scan",64,function(on) S.set.autoScan,S.auto.due=on,0;S.refresh() end)
+    hint(auto,"Look for new sellers every 15 seconds",function()
+        local a=S.auto
+        return {"One search covers all favorites, also while you are on another tab, as long as this window is open and the first tab is on Favorites. If more are listed than before, the item gets a yellow ! at once. Then its sellers are read, and the mark goes away again if it is nobody new. It also updates Lowest ask.",
+            a.took and ("The last search covered %d favorites in %.1f seconds."):format(a.total,a.took)..(a.queue and a.queue[1] and " Sellers of "..#a.queue.." still to read in the background." or "") or nil,not S.atAH and "Open the auction house first." or nil}
+    end)
     local scan=button(p,W-398,-8,76,"Scan",function() if S.scan then S.stopScan("Stopped.") else S.startScan() end end)
     hint(scan,"Scan the lowest asks",function()
         return {"Updates Lowest ask for every item in this list with what the auction house shows now. It looks up 100 items at a time and does not load their sellers.",
@@ -34,28 +41,47 @@ local function buildDeals(p)
     local limits=button(p,W-124,-8,114,"Adjust limits",adjust)
     hint(limits,"Adjust limits",function() return {"What counts as a good deal, and which item types to show."} end)
 
+    local function ago(seconds)
+        if seconds<3600 then return math.max(1,math.floor(seconds/60)).."m ago" end
+        return seconds<86400 and math.floor(seconds/3600).."h ago" or math.floor(seconds/86400).."d ago"
+    end
+    local function newTip(c)
+        local list,at,watch=S.newSellers(c.id)
+        if not list then
+            local n=S.moreListed(c.id) or 0
+            return n.." more listed than before",{"Finding out who it is. The mark goes away if it is nobody new.","Click to see the sellers now."}
+        end
+        local lines={(watch and "Not there when Auto scan first saw this item, " or "Not there when you last whispered its sellers, ")..ago(S.now()-at)..":"}
+        for i=1,math.min(#list,8) do lines[#lines+1]=S.shortName(list[i].seller).." asks "..S.money(list[i].price) end
+        if #list>8 then lines[#lines+1]="and "..(#list-8).." more" end
+        lines[#lines+1]="Click to see the sellers with only the new ones checked. Right-click to remove the mark."
+        return #list..(#list==1 and " new seller" or " new sellers"),lines
+    end
+    local function openNew(c) search:ClearFocus();S.findSellers(c.item,c.offer,nil,true) end
     local deals=U.list(p,10,-40,268,{
         {"",24},
         {"",22,star={on=function(c) return S.isFavorite(c.id) end,toggle=function(c) S.toggleFavorite(c.item) end}},
-        {"Item",200,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
+        {"Item",222,function(c) return S.itemName(c.id,c.item.name):lower() end,icon=true},
+        {"New Listings",76,function(c) local l=S.newSellers(c.id);return l and #l or S.moreListed(c.id) end,"A yellow mark shows that someone new lists the item since you last whispered its sellers. Those items are always at the top. Checked every 5 minutes at the auction house while this window is open, after each Scan, and every 15 seconds with Auto scan in Favorites.",
+            alert={on=function(c) return S.newSellers(c.id) or S.moreListed(c.id) end,
+                -- Not before it is known who it is, or the row would jump up and back down.
+                top=function(c) return S.newSellers(c.id) end,tip=newTip,open=function(c) openNew(c) end,clear=function(c) S.clearNew(c.id) end}},
         {"Lowest ask",76,function(c) return c.ask end,right=true},
-        {"3D low",62,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
-        {"7D low",62,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
-        {"7D avg",62,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
-        {"Resells for",74,function(c) return c.resale end,"What one copy should resell for, before the 5% cut.",right=true},
-        {"Your offer",72,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
-        {"Profit",70,function(c) return c.profit end,"What you make on each copy at that offer if it sells for the price under Resells for, after the 5% cut.",right=true},
-        {"ROI",42,function(c) return c.roi end,"Profit compared to what you pay.",right=true},
-        {"Sold/day",60,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
-        {"Listed",48,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
-        {"",52,nil,nil,{"Market",function(c) openMarket(c) end}}},
+        {"3D low",64,function(c) return c.item.low3 end,"Lowest asking price in the last 3 days. Gray means fewer days are known so far.",right=true},
+        {"7D low",64,function(c) return c.item.low7 end,"Lowest asking price in the last 7 days. Gray means fewer days are known so far.",right=true},
+        {"7D avg",64,function(c) return c.item.avg7 end,"Average of the lowest asking price in each hour of the last 7 days. Gray means fewer days are known so far. Red means the price fell 10% or more in the last 2 days, which ranks the deal lower.",right=true},
+        {"Your offer",70,function(c) return c.offer end,"The first offer to each seller. Change how it is set in Settings, under Offers. Gray means the item is not a deal by your limits.",right=true},
+        {"Profit",72,function(c) return c.profit end,"What you make on each copy at that offer, after the 5% cut. It counts on a careful resale price, from recent sales and the second lowest ask.",right=true},
+        {"Sold/day",64,function(c) return c.item.sold end,"Estimated sales per day.",right=true},
+        {"Listed",52,function(c) return c.item.listed end,"Copies on the auction house now.",right=true},
+        {"",56,nil,nil,{"Market",function(c) openMarket(c) end}}},
         function(c)
             -- Gray means the service has not collected that many days for this item yet.
             local function past(price,hours) return price and ((c.item.hours or 0)<hours and color("muted",S.money(price)) or S.money(price)) or "--" end
-            return "","",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),
+            return "","",S.colorName(c.id,c.item.name,c.item.quality)..(c.volatile and color("warn"," (swingy)") or ""),"",
                 S.money(c.ask),past(c.item.low3,71),past(c.item.low7,167),
                 c.falling and c.item.avg7 and color("bad",S.money(c.item.avg7)) or past(c.item.avg7,167),
-                S.money(c.resale),color(c.why and "muted" or "head",S.money(c.offer)),profit(c.profit),c.roi and math.floor(c.roi).."%" or "--",tostring(c.item.sold),tostring(c.item.listed)
+                color(c.why and "muted" or "head",S.money(c.offer)),profit(c.profit),tostring(c.item.sold),tostring(c.item.listed)
         end,
         function(c) search:ClearFocus();S.findSellers(c.item,c.offer) end,
         function(c) return c.id,c.item.name end,
@@ -88,10 +114,6 @@ local function buildDeals(p)
         if S.offer and not S.sending and not S.bulk then S.db.hidden[S.offer.id]=S.now();S.offer=nil;S.rerank() end
     end,"ghost")
     local function before(r) return S.offer and S.askedBefore(S.offer.id,r.seller) end
-    local function ago(seconds)
-        if seconds<3600 then return math.max(1,math.floor(seconds/60)).."m ago" end
-        return seconds<86400 and math.floor(seconds/3600).."h ago" or math.floor(seconds/86400).."d ago"
-    end
     local sellers=U.list(chosen,0,-34,168,{
         {"",24},
         {"Seller",124,function(r) return S.shortName(r.seller):lower() end},
@@ -104,11 +126,12 @@ local function buildDeals(p)
             local asked=before(r)
             local note=r.pick and color("good","Will be whispered") or color("muted",r.skip or r.off and "Skipped by you" or "Over your limit per item")
             return "",r.skip and color("muted",S.shortName(r.seller)) or S.shortName(r.seller),S.money(r.price),tostring(r.qty),
-                asked and color("warn",ago(S.now()-asked.at)..(asked.offer and ", "..S.money(asked.offer) or "")..", ")..(asked.offline and color("muted","offline") or color("good","online")) or color("muted","No"),
+                asked and color("warn",ago(S.now()-asked.at)..(asked.offer and ", "..S.money(asked.offer) or "")..", ")..(asked.offline and color("muted","offline") or color("good","online")) or S.offer and S.isNewSeller(S.offer.id,r.seller) and color("head","No, new seller") or color("muted","No"),
                 asked and (asked.no and color("bad","Yes") or color("good","No")) or color("muted","--"),note
         end,
         function(r) S.toggleSeller(r) end,nil,
         {on=function(r) return r.pick end,toggle=function(r) S.toggleSeller(r) end,open=function(r) return not r.skip end,
+            all=S.toggleSellers,set=function(r) return not r.off end,tip="Every seller with a checkbox. Those without one cannot be whispered now.",
             locked=function() return S.sending~=nil or S.bulk~=nil end})
 
     -- The offer
@@ -161,9 +184,12 @@ local function buildDeals(p)
         deals.update(data,function(c) return o and c.id==o.id end)
         local age=S.snapshotAge()
         info:SetShown(age~=nil and age<=86400)
-        local running,note,unseen=S.scan,S.scanNote,away()
+        local running,note,unseen,a=S.scan,S.scanNote,away(),S.auto
         scanned:SetText(running and "Checking lowest asks... "..running.found+running.missing.." of "..running.total or note and note.untilAt and note.text
-            or unseen>0 and unseen.." more checked outside this search" or "")
+            or unseen>0 and unseen.." more checked outside this search"
+            or starred and S.set.autoScan and (not S.atAH and "Waits for the auction house" or a.last and "Checked at "..S.clock(a.last,true) or "Scanning...") or "")
+        scanned:ClearAllPoints();scanned:SetPoint("TOPLEFT",starred and 342 or 240,-14);scanned:SetWidth(starred and 210 or 312)
+        auto:SetShown(starred);auto.label:SetShown(starred);auto:SetChecked(S.set.autoScan)
         scan:SetText(running and "Stop" or "Scan")
         scan.style(running and "danger" or "normal")
         scan:SetEnabled(running~=nil or S.atAH and #data>0 and not S.bulk and not S.sending)
@@ -194,6 +220,7 @@ local function buildDeals(p)
         amount:SetEnabled(o~=nil and not S.sending and not S.bulk);amount:SetAlpha(o and 1 or .5)
         U.show(percent,tostring(S.percent() or ""))
         percent:SetEnabled(ask~=nil and ask~=false and not S.sending and not S.bulk);percent:SetAlpha(ask and 1 or .5)
+        if sellers.of~=o then sellers.of,sellers.offset=o,0 end
         sellers.update(o and o.rows or {},function(r) return r.pick end)
         local s,b=S.sending,S.bulk
         if b then bar.set(math.max(0,b.at-1)+(s and s.done/#s.queue or 0),#b.queue) else bar.set(s and s.done or 0,s and #s.queue or nil) end
@@ -674,7 +701,7 @@ function S.draw()
         win.under()
         for _,page in ipairs(pages) do
             page.button.pick(page.title==tab)
-            if page.title=="Deals" then page.button:SetText(S.dealsView) end
+            if page.title=="Deals" then page.button:SetText(S.dealsView);page.button.badge.set(S.newItems()) end
             if page.title=="History" then page.button:SetText(S.historyView) end
             if page.title=="Chats" then page.button:SetText(S.chatsView);page.button.badge.set(S.unread()) end
             if page.title=="Undercuts" then page.button.badge.set((select(2,S.undercuts()))) end

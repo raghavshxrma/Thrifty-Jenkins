@@ -14,7 +14,7 @@ for m in ([[SetPoint SetSize SetWidth SetHeight SetJustifyH SetJustifyV SetWordW
 SetMovable SetClampedToScreen RegisterForDrag SetFrameStrata SetToplevel SetBackdrop SetBackdropColor SetBackdropBorderColor
 SetAllPoints SetColorTexture SetFontObject SetFading SetMaxLines SetHyperlinksEnabled SetMaxLetters LockHighlight UnlockHighlight
 SetNormalFontObject SetHighlightFontObject SetDisabledFontObject SetMultiLine SetMaxBytes SetFrameLevel SetFocus StartMoving StopMovingOrSizing SetTexture SetTexCoord SetOwner SetHyperlink SetPushedTextOffset SetMotionScriptsWhileDisabled SetHitRectInsets
-SetNumeric SetTextInsets SetDesaturated SetShadowColor]]):gmatch("%S+") do known[m]=function() end end
+SetNumeric SetTextInsets SetDesaturated SetShadowColor SetBlendMode RegisterForClicks]]):gmatch("%S+") do known[m]=function() end end
 local meta={}
 local function widget(kind,parent)
     local w={kind=kind,parent=parent,shown=true,script={},text="",enabled=true}
@@ -135,6 +135,7 @@ local function step(seconds)
     end
 end
 local function click(label)
+    for _,f in ipairs(frames) do if f.kind=="Button" and f.text==label and f:IsVisible() and f.enabled then f.script.OnClick(f);step(.2);return true end end
     for _,f in ipairs(frames) do
         if f.kind=="Button" and f:IsVisible() and f.enabled and type(f.text)=="string" and f.text:find(label,1,true) then f.script.OnClick(f);step(.2);return true end
         if f.kind=="FontString" and f.parent.kind=="Button" and f:IsVisible() and f.text:find(label,1,true) then f.parent.script.OnClick(f.parent);step(.2);return true end
@@ -1381,6 +1382,7 @@ end
 -- Undercuts -----------------------------------------------------------------------
 do
     local mine,at,owned,flips=S.db.mine[S.me],S.atAH,browse.owned,S.db.flippers
+    local asked,met=S.db.asked,S.db.met;S.db.asked,S.db.met={},{} -- no looks for new sellers in between
     local keep={books[100],books[101],books[102],books[205]};names[205]="Enchanted Water"
     local real,info,sent=C_AuctionHouse.SendSearchQuery,C_AuctionHouse.GetItemKeyInfo,{}
     C_AuctionHouse.GetItemKeyInfo=function(k) return {isCommodity=k.itemID==205} end
@@ -1490,7 +1492,7 @@ do
     fire("AUCTION_HOUSE_CLOSED");step(.3);check("the results stay after leaving",S.under.started==nil and visible("Open the auction house to check again")~=nil and row(names[100])~=nil and not click("Scan now"))
     C_AuctionHouse.SendSearchQuery,C_AuctionHouse.GetItemKeyInfo=real,info;S.set.underScan=false
     books[100],books[101],books[102],books[205]=keep[1],keep[2],keep[3],keep[4];names[205]=nil;queue={}
-    browse.owned,S.db.flippers=owned,flips;fire("AUCTION_HOUSE_SHOW");run();S.db.mine[S.me],S.atAH=mine,at;S.offer=nil;click("Sell");step(121)
+    browse.owned,S.db.flippers=owned,flips;fire("AUCTION_HOUSE_SHOW");run();S.db.mine[S.me],S.atAH=mine,at;S.db.asked,S.db.met=asked,met;S.offer=nil;click("Sell");step(121)
 end
 local cost=S.cost(100)
 bags={{itemID=100,itemName=names[100],stackCount=1,hyperlink=itemLink(100)},{itemID=102,itemName=names[102],stackCount=1,hyperlink=itemLink(102)}}
@@ -1932,7 +1934,7 @@ do
     rawset(bar,"GetTop",function() return 500 end)
     local cx,cy=cursorX,cursorY
     cursorY=495;bar.script.OnMouseDown(bar);cursorY=100;step(.2)
-    many[40]={};for k,v in pairs(one) do many[40][k]=v end;many[40].resale=12340000;S.refresh();step(.2)
+    many[40]={};for k,v in pairs(one) do many[40][k]=v end;many[40].ask=12340000;S.refresh();step(.2)
     check("dragging reaches the end",visible("1234g")~=nil)
     bar.script.OnMouseUp(bar);cursorX,cursorY=cx,cy
     check("dragging stops",bar.script.OnUpdate==nil)
@@ -2465,6 +2467,7 @@ fire("AUCTION_HOUSE_SHOW");step(.3);click("Deals")
 browse.results={{itemKey={itemID=100,itemLevel=0,itemSuffix=0}}}
 local function find() S.findSellers(S.items[100],850000);step(.2);deliver();deliver() end
 local searches,realSearch=0,C_AuctionHouse.SendSearchQuery
+local allAsked=S.db.asked;S.db.asked,S.db.met={},{} -- no looks for new sellers between these
 C_AuctionHouse.SendSearchQuery=function(...) searches=searches+1;return realSearch(...) end
 books[100]={listing(1,100,1000000,""),listing(2,100,1100000,"Early")};find()
 check("blank name is not final",S.offer.busy==true)
@@ -2480,6 +2483,154 @@ local locked={};issecretvalue=function(v) return v==locked end
 books[100]={listing(1,100,1000000,nil)};books[100][1].owners=locked;find();step(.2)
 check("protected name is reported at once",S.offer.found and visible("does not let addons read")~=nil,S.offer.status)
 issecretvalue=nil
+do -- New sellers since the last whispers, and the checkbox for every seller.
+    local chats,contacts,flips,most,n=S.db.chats[S.me],S.db.contacts,S.db.flippers,S.set.maxSellers,#chat
+    S.db.chats[S.me],S.db.contacts,S.db.flippers={},{},{[S.playerKey("Flip")]="Flip"}
+    local function run(k) for _=1,k do step(.2);deliver() end end
+    local function row() for _,f in ipairs(frames) do if f.entry and f.alert and f.entry.id==100 and f:IsVisible() then return f end end end
+    local function mark() return row().alert:IsShown() end
+    local function names_() local l={};for _,x in ipairs(S.newSellers(100) or {}) do l[#l+1]=x.seller end;return table.concat(l,",") end
+    local function at(...) local l={listing(90,100,1300000,"Me",true)};for i,x in ipairs({...}) do l[#l+1]=listing(i,100,x[2],x[1]) end;books[100]=l end
+    local function whisper() S.db.contacts={};find();run(40);S.setOffer(700000);S.whisperAll();run(60) end
+    local bob,ann,carl,dora={"Bob",1000000},{"Annie",1100000},{"Carl",900000},{"Dora",1200000}
+    local starred=S.db.favorites;S.db.favorites={};for id=100,102 do S.toggleFavorite(S.items[id]) end -- they stay in the list at any price
+    S.offer=nil;S.show("Deals","Favorites");step(.2);at(bob,ann,{"Flip",950000});find();run(3);S.setOffer(700000);step(.2)
+    local every
+    for _,f in ipairs(frames) do if f.kind=="CheckButton" and f:IsVisible() and f.script.OnEnter and not f.parent.entry then
+        GameTooltip.lines={};f.script.OnEnter(f);if (GameTooltip.lines[1] or ""):find("^Every seller with a checkbox") then every=f end
+    end end
+    GameTooltip:Hide()
+    check("a checkbox for every seller",every~=nil and every.checked and S.offer.count==2)
+    every.script.OnClick(every);step(.2);check("it unchecks them all",S.offer.count==0 and not every.checked and visible("Skipped by you")~=nil)
+    every.script.OnClick(every);step(.2);check("and checks them all",S.offer.count==2 and every.checked)
+    S.toggleSeller(S.offer.rows[1]);step(.2);check("one skipped empties it",S.offer.count==1 and not every.checked);S.toggleSellers(true)
+    S.set.maxSellers=1;S.recheckSellers();step(.2);check("the limit per item does not",S.offer.count==1 and every.checked);S.set.maxSellers=most;S.recheckSellers()
+    step(301);run(10);check("no mark before the first whisper",S.newSellers(100)==nil and not mark() and next(S.db.met["us-2-110"] or {})==nil)
+    S.whisperAll();run(60);check("those whispered are known",#chat==n+2 and not mark() and S.db.met["us-2-110"][100].known[S.playerKey("Flip")],#chat-n)
+    at(bob,ann,carl,{"Flip",950000},{"Flop",100});S.db.flippers[S.playerKey("Flop")]="Flop"
+    step(100);check("not looked at all the time",not mark());S.window:Hide();step(300);run(5);check("nor while the window is closed",S.newSellers(100)==nil);S.window:Show()
+    step(2.2);run(10);check("someone new gets a mark",names_()=="Carl" and mark(),names_())
+    GameTooltip.lines={};row().alert.script.OnEnter(row().alert)
+    check("it tells who",GameTooltip.text=="1 new seller" and GameTooltip.lines[1]:find("^Not there when you last whispered its sellers, %d+m ago:$")~=nil and GameTooltip.lines[2]=="Carl asks 90g",GameTooltip.text);GameTooltip:Hide()
+    S.db.contacts[S.playerKey("Carl")]=S.now();S.refresh();step(.2);check("not while they cannot be whispered",not mark());S.db.contacts={};S.refresh();step(.2)
+    row().alert.script.OnClick(row().alert,"LeftButton");run(6);check("a click opens the sellers",S.offer.found and mark() and visible("No, new seller")~=nil)
+    check("with only the new ones checked, at the top",S.offer.count==1 and S.offer.rows[1].seller=="Carl" and S.offer.rows[1].pick and S.offer.rows[2].off and S.offer.rows[3].off and visible("Whisper all (1)")~=nil,S.offer.count)
+    if SHOT then drawPage(SHOT("new-seller")) end
+    local key;for _,f in ipairs(frames) do if f.label and f.label.text=="New Listings" and f:IsVisible() then key=f end end
+    key.script.OnEnter(key);check("the title explains it",GameTooltip.text=="New Listings");GameTooltip:Hide()
+    key.script.OnClick(key);step(.2);check("sorting puts them first",(function() local first;for _,f in ipairs(frames) do if f.alert and f.entry and f:IsVisible() then first=first or f.entry.id end end;return first==100 end)());key.script.OnClick(key);key.script.OnClick(key);step(.2)
+    at(bob,ann);S.findSellers(S.items[100],700000,nil,true);run(4);check("gone in the meantime",S.offer.count==0 and S.offer.status:find("^The new listings are gone")~=nil and not mark(),S.offer.status)
+    at(ann,carl,dora);S.findSellers(S.items[100],700000,nil,true);run(4);check("several are all checked",S.offer.count==2 and S.offer.rows[1].seller=="Carl" and S.offer.rows[2].seller=="Dora")
+    -- Several new ones, stopped before their turn.
+    at(bob,ann,carl,dora);S.db.contacts={};find();run(3);check("two are new",names_()=="Carl,Dora",names_())
+    S.setOffer(700000);S.whisperAll();run(3);S.stopSending();check("whoever was not reached stays new",names_()=="Dora",names_())
+    whisper();check("whispering them ends it",S.newSellers(100)==nil and not mark(),names_())
+    at(bob,ann,{"Eve",1250000});find();run(3);check("a right click clears it",mark());row().alert.script.OnClick(row().alert,"RightButton");step(.2);check("for good",not mark());find();run(3);check("also after another look",not mark())
+    at(bob,{"Finn",1260000});find();run(3);local was=mark();at(bob);find();run(3);check("it ends with the listing",was and not mark())
+    -- A name that WoW did not show back then is not new.
+    at(bob,{nil,1270000});whisper();at(bob,{"Shy",1270000});find();run(3);check("a name that shows up later is not new",S.newSellers(100)==nil,names_())
+    -- Right after a scan, and a scan does not wait for a look.
+    at(bob,{"Gus",1280000});click("Scan");run(20);check("a scan looks for them too",S.scan==nil and names_()=="Gus",names_())
+    step(301);check("a scan goes before a look",S.searching() and click("Scan") and S.scan~=nil and S.scan.busy==true);run(20)
+    -- Each auction house has its own, and old whispers count as well.
+    S.market="us-2-111";check("the other auction house is apart",S.newSellers(100)==nil);S.market="us-2-110"
+    S.db.met={};at(bob,ann,{"Hal",1290000});find();run(3);check("earlier whispers make those there known",S.db.met["us-2-110"][100]~=nil and not mark())
+    at(bob,ann,{"Hal",1290000},{"Ivy",1295000});find();run(3);check("and later ones new",names_()=="Ivy",names_())
+    do -- Auto scan: every favorite, every 30 seconds, while Favorites is open.
+        local keep,real,sent,starts={books[101],books[102]},C_AuctionHouse.SendSearchQuery,{},{}
+        C_AuctionHouse.SendSearchQuery=function(k) sent[#sent+1]=k.itemID;if k.itemID==100 then starts[#starts+1]=clock end;return real(k) end
+        local function box() for _,f in ipairs(frames) do if f.kind=="CheckButton" and f.label and f.label.text=="Auto scan" then return f end end end
+        local function mark_(id) for _,f in ipairs(frames) do if f.entry and f.alert and f.entry.id==id and f:IsVisible() then return f.alert:IsShown(),f.alert end end end
+        local mixed=S.db.variants;S.db.variants={}
+        S.db.met,S.db.asked,S.offer,S.scanNote={},{},nil,nil;at(bob,ann);books[101]={listing(50,101,500000,"Uma")};books[102]={listing(51,102,900000,"Vic")};S.refresh();step(.2)
+        check("no columns for resale and ROI",visible("Resells for")==nil and visible("ROI")==nil)
+        check("off at first, and only in Favorites",box():IsVisible() and not box().checked);S.setDealsView("Deals");S.refresh();step(.2);check("not in Deals",not box():IsVisible() and not box().label:IsVisible());S.setDealsView("Favorites")
+        run(5);check("nothing is looked up while it is off",#sent==0)
+        -- What one search tells about many items: how many are listed, and the lowest price.
+        local ask,asks,blind=C_AuctionHouse.SearchForItemKeys,0,false
+        C_AuctionHouse.SearchForItemKeys=function(keys)
+            asks=asks+1
+            queue[#queue+1]=function()
+                local rows={}
+                for _,k in ipairs(keys) do
+                    local b=k.itemLevel==0 and books[k.itemID]
+                    if b and b[1] then
+                        local low=math.huge;for _,l in ipairs(b) do low=math.min(low,l.buyoutAmount) end
+                        rows[#rows+1]={itemKey=k,minPrice=low,totalQuantity=not blind and #b or nil}
+                    end
+                end
+                local old=browse.results;browse.results=rows;fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED");browse.results=old
+            end
+        end
+        local function bulk() sent,asks={},0;S.auto.due=0;step(.5);deliver() end
+        local function round() bulk();run(12);return table.concat(sent,",") end
+        local function m(id) return S.db.met["us-2-110"][id] end
+        box().checked=true;box().script.OnClick(box());step(.5);check("it starts at once",S.set.autoScan and S.auto.on and visible("Scanning...")~=nil and asks==1)
+        deliver();check("one search covers every favorite",visible("Checked at ")~=nil and S.auto.total==3 and S.auto.took<1 and m(100).n==3 and m(101).n==1 and #sent<=1,S.auto.took)
+        if SHOT then drawPage(SHOT("auto-scan")) end
+        GameTooltip.lines={};box().script.OnEnter(box());check("its tooltip tells how long",table.concat(GameTooltip.lines,"\n"):find("covered 3 favorites in 0%.%d seconds%. Sellers of %d still to read")~=nil,table.concat(GameTooltip.lines,"/"));GameTooltip:Hide();GameTooltip.lines={}
+        run(12);check("the sellers are read in between",#sent==3 and not m(101).unread and m(101).known[S.playerKey("Uma")]==true,#sent);check("its first look marks nobody",not mark_(100) and not mark_(101) and m(101).watch==true)
+        check("nothing changed, so one search is all",round()=="" and asks==1,table.concat(sent,","))
+        books[101]={listing(50,101,500000,"Uma"),listing(52,101,480000,"Wes")}
+        bulk();local early,b=mark_(101);GameTooltip.lines={};b.script.OnEnter(b)
+        check("more listed gives the mark at once",early and S.newSellers(101)==nil and GameTooltip.text=="1 more listed than before",GameTooltip.text);run(12)
+        check("only the changed item is read",table.concat(sent,",")=="101",table.concat(sent,","));round();check("and its price counts",S.live[101].first==480000)
+        local on;on,b=mark_(101);check("a new seller without a whisper",on and S.moreListed(101)==nil and not mark_(100) and not mark_(102))
+        GameTooltip.lines={};b.script.OnEnter(b);check("it tells since when",GameTooltip.lines[1]:find("^Not there when Auto scan first saw this item, ")~=nil and GameTooltip.lines[2]=="Wes asks 48g",GameTooltip.lines[1]);GameTooltip:Hide();GameTooltip.lines={}
+        do -- At the top, however the list is sorted.
+            local function order() local l={};for _,f in ipairs(frames) do if f.entry and f.alert and f:IsVisible() then l[#l+1]=f.entry.id end end;return table.concat(l,",") end
+            local function title(str) for _,f in ipairs(frames) do if f.label and f.label.text==str and f:IsVisible() then f.script.OnClick(f) end end;step(.2) end
+            local usual=order();title("Lowest ask");local high=order();title("Lowest ask");local low=order();title("Lowest ask")
+            check("new listings come first in any order",usual:find("^101,")~=nil and high=="101,100,102" and low=="101,102,100" and order()==usual,usual.."/"..high.."/"..low)
+            books[102]={listing(51,102,900000,"Vic"),listing(56,102,950000,"Vic")};S.auto.due=0;step(.5);deliver()
+            check("not before it is known who it is",mark_(102) and order()==usual,order());books[102]={listing(51,102,900000,"Vic")};run(12);round()
+        end
+        books[102]={listing(51,102,900000,"Vic"),listing(56,102,950000,"Vic")};bulk();early=mark_(102);run(12);check("the mark goes when it is nobody new",early and not mark_(102))
+        books[102]={listing(51,102,900000,"Vic")};check("one sold is no reason to look",round()=="" and m(102).n==1 and not mark_(102),table.concat(sent,","))
+        -- Listed before anyone was read: newer auctions have higher numbers.
+        S.db.met={};bulk();S.auto.queue={};books[102]={listing(51,102,900000,"Vic"),listing(70,102,990000,"Zoe"),listing(12,102,950000,"Old")};m(102).n=2;bulk();run(12)
+        local l=S.newSellers(102);check("the newest auction is the new one",l and #l==1 and l[1].seller=="Zoe" and not m(102).bare,l and #l);S.clearNew(102)
+        bulk();books[102][4]=listing(71,102,995000,"Ada");bulk();local was=mark_(102);S.clearNew(102);step(.2);check("a right click before it was read",was and not mark_(102));run(12);round();check("stays cleared",not mark_(102))
+        books[102]={listing(51,102,900000,"Vic")};round()
+        local times={};C_AuctionHouse.SearchForItemKeys=(function(f) return function(k) times[#times+1]=clock;return f(k) end end)(C_AuctionHouse.SearchForItemKeys)
+        local most=0;S.auto.due=0;while #times<2 and most<300 do run(1);most=most+1 end;check("again after 15 seconds",times[2]-times[1]>=14.9 and times[2]-times[1]<16.5,times[2]-times[1]);run(12)
+        -- One sold and one listed at the same time: the same number at the same price.
+        books[102]={listing(53,102,900000,"Xan")};S.set.autoScan=false;step(61);run(10);S.set.autoScan=true
+        round();check("two others are read each time",#sent==2,table.concat(sent,","));round();check("so a swap is found as well",mark_(102)==true,table.concat(sent,","))
+        -- A name that WoW sends late.
+        books[101][3]=listing(54,101,470000,"");round();local n=#(S.newSellers(101) or {});books[101][3]=listing(54,101,470000,"Yan");round();check("a late name is read next time",n==0 and #(S.newSellers(101) or {})==1,n)
+        books[101][3]=listing(55,101,460000,"");for _=1,6 do round() end;check("but not forever",table.concat(sent,","):find("101")==nil and m(101).tries==4,m(101).tries)
+        books[100]={};round();check("sold out",m(100).n==0 and #sent==0);at(bob,ann);check("and back",round():find("100")~=nil)
+        -- Without a number only a lower price tells. Without an answer nothing changes.
+        blind=true;round();books[102]={listing(53,102,900000,"Xan"),listing(57,102,880000,"Low")};round();check("without a count the price tells",table.concat(sent,","):find("102")~=nil and m(102).low==880000,table.concat(sent,","));blind=false;round()
+        local works,last=C_AuctionHouse.SearchForItemKeys,S.auto.last;C_AuctionHouse.SearchForItemKeys=function() error("no") end;step(2);round();check("no answer, no change",#sent==0 and S.auto.last==last and S.auto.items==nil,#sent);C_AuctionHouse.SearchForItemKeys=works;round()
+        -- A click goes first, and what it interrupted is done again.
+        S.db.met={};bulk();step(.3);check("reading",#sent==1,#sent);local first=sent[1];find();run(20)
+        check("a click interrupts it only for a moment",S.offer.found and S.auto.queue[1]==nil and not m(first).unread and not m(102).unread,first);S.offer=nil
+        sent,asks={},0;S.auto.due=0;step(.3);find();run(20);check("also during the search",S.offer.found and S.auto.items==nil and asks>=2 and S.auto.last>last,asks);S.offer=nil
+        -- After a reload it knows how many there were.
+        S.auto={due=0};round();check("nothing is read again after a reload",#sent==0 or not table.concat(sent,","):find(",.*,"),table.concat(sent,","))
+        local function bubble() for _,f in ipairs(frames) do if f.kind=="Button" and f.badge and f.badge.n and (f.text=="Favorites" or f.text=="Deals") and f:IsVisible() then return f.badge:IsShown() and f.badge.n.text or nil end end end
+        for _,x in ipairs(S.favorites()) do S.clearNew(x.id) end;step(.2);check("no bubble without new sellers",bubble()==nil and S.newItems()==0,bubble())
+        click("Chats");table.insert(books[102],listing(80,102,970000,"Kim"));m(101).unread=true;round()
+        check("a bubble on the tab, also seen from another one",bubble()=="1" and S.newItems()==1 and S.newSellers(102)[1].seller=="Kim",bubble())
+        check("there only changed items are read",table.concat(sent,",")=="102" and asks==1 and m(101).unread==true,table.concat(sent,","))
+        if SHOT then drawPage(SHOT("bubble")) end
+        click("Favorites");round();check("the rest follows on Favorites",not m(101).unread and bubble()=="1")
+        table.insert(books[101],listing(81,101,990000,"Lea"));round();check("it counts items",bubble()=="2",bubble());S.clearNew(101);S.clearNew(102);step(.2);check("and goes away with the marks",bubble()==nil)
+        S.show("Deals","Deals");step(.2);sent,asks={},0;step(40);check("all deals have no auto scan",asks==0 and not S.auto.on);S.window:Hide();S.show("Deals","Favorites");step(40);check("nor has a closed window",asks==0 and not S.auto.on,asks);S.window:Show()
+        run(5);check("coming back starts it",asks==1,asks)
+        -- An item that does not load does not hold up the others.
+        local info=C_AuctionHouse.GetItemKeyInfo;C_AuctionHouse.GetItemKeyInfo=function(k) if k.itemID~=102 then return info(k) end end
+        S.db.met={};round();check("an item that does not load does not stop it",not m(100).unread and not m(101).unread and m(102).unread==true);C_AuctionHouse.GetItemKeyInfo=info;round();check("it is read later",not m(102).unread)
+        fire("AUCTION_HOUSE_CLOSED");step(.3);check("it waits for the auction house",visible("Waits for the auction house")~=nil);fire("AUCTION_HOUSE_SHOW");S.show("Deals","Favorites")
+        C_AuctionHouse.SearchForItemKeys=ask
+        S.set.autoScan=false;S.auto={due=0};run(10);C_AuctionHouse.SendSearchQuery=real;books[101],books[102]=keep[1],keep[2];S.db.variants=mixed
+    end
+    for i=#chat,n+1,-1 do chat[i]=nil end;GameTooltip.lines={}
+    S.db.chats[S.me],S.db.contacts,S.db.flippers,S.db.asked,S.db.met,S.offer,S.scanNote=chats,contacts,flips,{},{},nil,nil;queue={};S.live={};S.db.favorites=starred;S.show("Deals","Deals");S.rerank();step(.2)
+end
+S.db.asked=allAsked
 
 books[100]={listing(1,100,1000000,"Bob"),listing(2,100,1100000,"Annie"),listing(3,100,1200000,"Zed")};find()
 S.db.contacts={};S.setOffer(850000);step(.2)

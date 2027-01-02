@@ -14,7 +14,7 @@ S.itemKeyText=key
 local function finish(result,reason)
     local done=job
     job=nil
-    if done then done.callback(result,reason) end
+    if done then done.callback(result,reason,done.counts) end
     S.refresh()
 end
 local function wait(phase)
@@ -24,20 +24,21 @@ end
 
 -- WoW often sends listings before it has looked up who posted them, so a seller can be
 -- blank at first. Wait for the names, then ask once more before calling a seller hidden.
-local NAME_WAIT,NAME_POLL=2.5,.5
+local NAME_WAIT,NAME_POLL,QUICK=2.5,.5,.8
 
 -- Finds every listing of an item. callback(result) or callback(nil,reason).
--- result: rows={{seller,price,qty,own}} cheapest first, hidden, protected, variant, first, second, and partial if there were too many to read
+-- result: rows={{seller,price,qty,own,auction}} cheapest first, hidden, protected, variant, first, second, and partial if there were too many to read
 function S.searchItem(id,name,callback)
     jobs[#jobs+1]={id=id,name=name,callback=callback,names=true,keys={},seen={},auctions={},index=0,pages=0,phase="browse"}
 end
--- Same, for one exact item, such as the one in a bag. names waits for the sellers too. stack is true for a stackable item, which
+-- Same, for one exact item, such as the one in a bag. names waits for the sellers too, or only a moment if it is "quick". stack is true for a stackable item, which
 -- the auction house keeps apart. Its rows can hold several sellers at one price: then sellers is their number, without a name.
 function S.searchKey(itemKey,callback,names,stack)
-    jobs[#jobs+1]={id=itemKey.itemID,callback=callback,names=names and not stack,stack=stack,keys={itemKey},seen={},auctions={},index=1,pages=0,phase="item"}
+    jobs[#jobs+1]={id=itemKey.itemID,callback=callback,names=not stack and names or nil,stack=stack,keys={itemKey},seen={},auctions={},index=1,pages=0,phase="item"}
 end
 -- The lowest ask of up to 100 items at once, without their sellers. callback(prices) with prices[itemID], or callback(nil,reason).
--- An item that is not listed under exactly the given key is missing from prices.
+-- An item that is not listed under exactly the given key is missing from prices. The third value has how many copies are listed of each,
+-- or is nil if WoW does not say.
 function S.searchPrices(keys,callback)
     jobs[#jobs+1]={ask=keys,prices={},callback=callback,keys={},pages=0,phase="prices"}
 end
@@ -53,11 +54,11 @@ function S.searching() return job~=nil or #jobs>0 end
 
 local function complete()
     local rows,hidden,protected={},0,0
-    for _,l in pairs(job.auctions) do
+    for id,l in pairs(job.auctions) do
         if job.stack and #l.sellers>1 then rows[#rows+1]={sellers=#l.sellers,price=l.price,qty=l.qty,own=l.own}
-        else for _,name in ipairs(l.sellers) do rows[#rows+1]={seller=name,price=l.price,qty=l.qty,own=l.own} end end
+        else for _,name in ipairs(l.sellers) do rows[#rows+1]={seller=name,price=l.price,qty=l.qty,own=l.own,auction=id} end end
         if #l.sellers==0 then
-            rows[#rows+1]={price=l.price,qty=l.qty,own=l.own}
+            rows[#rows+1]={price=l.price,qty=l.qty,own=l.own,auction=id}
             if not l.own then
                 hidden=hidden+1
                 if l.protected then protected=protected+1 end
@@ -87,15 +88,18 @@ local function send(fn,...)
 end
 
 local function readPrices()
-    local prices=job.prices
+    local prices,counts=job.prices,{}
     for _,r in ipairs(A.GetBrowseResults() or {}) do
         local k,price=r.itemKey,S.plain(r.minPrice)
         -- Random suffixes are different items, so their prices do not count.
         if key(k) and price and price>0 and (S.plain(k.itemSuffix) or 0)==0 then
             prices[k.itemID]=math.min(prices[k.itemID] or price,price)
+            local n=S.plain(r.totalQuantity)
+            if n then counts[k.itemID]=(counts[k.itemID] or 0)+n else job.uncounted=true end
         end
     end
     if not A.HasFullBrowseResults() and job.pages<5 then return wait("moreBrowse") end
+    if not job.uncounted then job.counts=counts end
     finish(prices)
 end
 local function readBrowse()
@@ -169,11 +173,11 @@ local function readItem()
     if job.phase~="names" and not allRead(k) and job.pages<5 then return wait("moreItem") end
     if not missing or not job.names then return nextKey() end
     local now=GetTime()
-    job.nameEnd=job.nameEnd or now+NAME_WAIT
+    job.nameEnd=job.nameEnd or now+(job.names=="quick" and QUICK or NAME_WAIT)
     if now<job.nameEnd then
         wait("names")
         job.nextRead=now+NAME_POLL
-    elseif not job.asked then
+    elseif not job.asked and job.names~="quick" then
         -- A second search is what clicking the item again by hand would do.
         job.asked,job.nameEnd,job.pages=true,nil,0
         wait("item")

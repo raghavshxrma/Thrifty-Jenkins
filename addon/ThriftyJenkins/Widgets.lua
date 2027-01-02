@@ -333,6 +333,19 @@ local function star(parent,fn)
     b:SetScript("OnClick",fn)
     return b
 end
+-- A yellow exclamation mark with a glow that swells and fades. A left click runs open, a right click clear.
+local function alert(parent,open,clear)
+    local b=CreateFrame("Button",nil,parent)
+    b:SetSize(18,18)
+    local glow=b:CreateTexture(nil,"BACKGROUND")
+    glow:SetPoint("CENTER",0,0);glow:SetSize(30,30);glow:SetTexture("Interface\\Cooldown\\star4");glow:SetBlendMode("ADD");glow:SetVertexColor(1,.82,0)
+    local t=b:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("CENTER",0,0);t:SetSize(16,16);t:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
+    b:SetScript("OnUpdate",function() glow:SetAlpha(.55+.45*math.sin(GetTime()*4)) end)
+    b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+    b:SetScript("OnClick",function(_,key) if key=="RightButton" then clear() else open() end end)
+    return b
+end
 local function icon(parent,x,y,size)
     local t=parent:CreateTexture(nil,"ARTWORK")
     t:SetPoint("TOPLEFT",x,y);t:SetSize(size,size);t:SetTexCoord(.08,.92,.08,.92)
@@ -406,10 +419,14 @@ end
 -- A column with a fifth value {label,fn,look} holds a button in each row, and must come last. look(entry) can return the label, style and
 -- whether it can be clicked, or nil for a row without a button.
 -- A column with star={on(entry),toggle(entry)} holds a star in each row.
+-- A column with alert={on(entry),tip(entry),open(entry),clear(entry)} holds a glowing exclamation mark in the rows where on(entry) is
+-- true. tip returns a title and lines, a left click runs open and a right click clear. Rows where top(entry) is true
+-- come before all others, in any order.
 -- A column with fold holds the arrow of a drop-down: fold(entry) is true while it is open, false while closed, nil without one.
 -- A column with tick shows a green check mark in the rows where tick(entry) is true.
 -- check={on(entry),toggle(entry),all(on),locked(),tip,open(entry)} puts a checkbox in the first column, and with all one in
--- its title for every row. open(entry) false hides the box of a row that cannot be checked.
+-- its title for every row. open(entry) false hides the box of a row that cannot be checked. set(entry) is for rows that can be
+-- chosen without being on: then the box in the title goes by that.
 local HEAD=24
 -- fade(entry) can return how many of the first columns to fade, with the icon.
 -- cards={sub(entry),mark(entry)} draws every entry as a card with a larger name, and those where sub is true as smaller rows that
@@ -468,6 +485,11 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
             r.star=star(r,function() if r.entry then c.star.toggle(r.entry);S.refresh() end end)
             if item then S.bindChart(r.star,shown,r) end
         end end
+        for _,c in ipairs(columns) do if c.alert then
+            r.alerted=c.alert
+            r.alert=alert(r,function() if r.entry then c.alert.open(r.entry);S.refresh() end end,function() if r.entry then c.alert.clear(r.entry) end end)
+            hint(r.alert,function() return r.entry and (c.alert.tip(r.entry)) or "" end,function() return r.entry and select(2,c.alert.tip(r.entry)) end)
+        end end
         for _,c in ipairs(columns) do if c.fold then
             r.fold=chevron(r,11);r.folded=c.fold
         end end
@@ -499,6 +521,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
                 local pad=c.icon and 21 or c.indent or 0
                 if c.icon and r.icon then r.icon:ClearAllPoints();r.icon:SetPoint("TOPLEFT",cx,-math.floor((tall-17)/2)-(cards and 2 or 0)) end
                 if c.star then r.star:ClearAllPoints();r.star:SetPoint("TOPLEFT",cx-3,-math.floor((tall-21)/2)) end
+                if c.alert then r.alert:ClearAllPoints();r.alert:SetPoint("TOPLEFT",cx+math.floor(c[2]/2)-13,-math.floor((tall-19)/2)) end
                 if c.fold then r.fold:ClearAllPoints();r.fold:SetPoint("TOPLEFT",cx+3,-math.floor((tall-11)/2)-(cards and 2 or 0)) end
                 if c.tick then r.tick:ClearAllPoints();r.tick:SetPoint("TOPLEFT",cx-4,-math.floor((tall-15)/2)) end
                 r.cells[j]:ClearAllPoints();r.cells[j]:SetPoint("TOPLEFT",cx+pad,mid)
@@ -540,9 +563,19 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
         end
     end
     -- Sorts a copy, because the original order decides who is whispered and what is listed first.
+    local top
+    for _,c in ipairs(columns) do top=c.alert and c.alert.top or top end
+    local function raise()
+        if not top then return end
+        local first,rest={},{}
+        for _,e in ipairs(l.view) do local to=top(e) and first or rest;to[#to+1]=e end
+        if not first[1] then return end
+        for _,e in ipairs(rest) do first[#first+1]=e end
+        l.view=first
+    end
     local function arrange()
         l.view=l.data
-        if not l.sorted then return end
+        if not l.sorted then return raise() end
         local key,down=columns[l.sorted][3],l.down
         local keyed={}
         for i,e in ipairs(l.data) do keyed[i]={e=e,i=i,v=key(e)} end
@@ -555,6 +588,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
         end)
         l.view={}
         for i,k in ipairs(keyed) do l.view[i]=k.e end
+        raise()
     end
     function l.sortBy(i)
         local first=false
@@ -582,7 +616,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
         bar.set(l.offset,l.count,#l.view)
         if l.all then
             local boxes,on=0,0
-            for _,e in ipairs(l.data) do if not check_.open or check_.open(e) then boxes=boxes+1;if check_.on(e) then on=on+1 end end end
+            for _,e in ipairs(l.data) do if not check_.open or check_.open(e) then boxes=boxes+1;if (check_.set or check_.on)(e) then on=on+1 end end end
             l.allOn=boxes>0 and on==boxes
             l.all:SetChecked(l.allOn);l.all:SetEnabled(boxes>0 and not check_.locked())
         end
@@ -606,6 +640,7 @@ local function list(parent,x,y,h,columns,fill,click,item,check_,fade,cards)
                     r.check:SetChecked(check_.on(e) and true or false);r.check:SetEnabled(not check_.locked())
                 end
                 if r.star then r.star.set(r.starred.on(e)) end
+                if r.alert then r.alert:SetShown(r.alerted.on(e) and true or false) end
                 local look=columns[#columns][5] and columns[#columns][5][3]
                 if look then
                     local label,style,on_=look(e)
